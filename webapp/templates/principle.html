@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% block title %}Principle · Featherstone{% endblock %}
+{% block header %}
+<header class="top">
+  <a class="back" href="{{ url_for('main.topic', slug=pr.topic) if pr.topic else url_for('main.coverage') }}">{{ icon('back', 20) }}{{ topic_name(pr.topic) if pr.topic else 'Coverage' }}</a>
+  <p class="eyebrow">Principle</p>
+  <h1 class="principle-title">{{ pr.statement }}</h1>
+</header>
+{% endblock %}
+{% block content %}
+<main class="content">
+  {% if known %}
+  <section class="group">
+    <h2 class="eyebrow">Verses you know</h2>
+    <div class="list">{% for v, l in known %}
+      <a class="row" href="{{ url_for('main.verse', vid=v.id) }}"><span class="row-main"><span class="row-title">{{ v.display_ref }}</span>{% if l.note %}<span class="row-sub">{{ l.note }}</span>{% endif %}</span><span class="chev">{{ icon('chev', 16) }}</span></a>
+    {% endfor %}</div>
+  </section>
+  {% endif %}
+  {% if queued %}
+  <section class="group">
+    <h2 class="eyebrow">In your Backlog</h2>
+    <div class="list">{% for v, l in queued %}
+      <a class="row" href="{{ url_for('main.verse', vid=v.id) }}"><span class="row-main"><span class="row-title">{{ v.display_ref }}</span>{% if l.note %}<span class="row-sub">{{ l.note }}</span>{% endif %}</span><span class="chev">{{ icon('chev', 16) }}</span></a>
+    {% endfor %}</div>
+  </section>
+  {% endif %}
+  {% if ai_ready and known|length < 2 %}
+  <form method="post" action="{{ url_for('main.add') }}" onsubmit="var b=this.querySelector('button'); b.textContent='Finding a verse…'; setTimeout(function(){b.disabled=true;});">
+    <input type="hidden" name="topic" value="{{ pr.statement }}">
+    <button class="btn ghost" type="submit" name="action" value="suggest">{{ icon('spark', 20) }}Find {{ 'a second witness' if known else 'a verse' }}</button>
+  </form>
+  {% endif %}
+  <details class="edit card" style="padding: 4px 16px;">
+    <summary>Edit principle</summary>
+    <form method="post" class="stack" style="padding: 4px 0 16px;">
+      <div class="field">
+        <label for="statement">Statement</label>
+        <textarea class="input" id="statement" name="statement" rows="2">{{ pr.statement }}</textarea>
+        <p class="help">A truth more than one verse could teach, e.g. “The Holy Ghost sanctifies those who are baptized.”</p>
+      </div>
+      <div class="field">
+        <label for="topic">Topic</label>
+        <select class="input" id="topic" name="topic">{% for slug, name in all_topics %}<option value="{{ slug }}" {% if slug == pr.topic %}selected{% endif %}>{{ name }}</option>{% endfor %}</select>
+      </div>
+      <button class="btn small" type="submit">Save</button>
+    </form>
+  </details>
+</main>
+{% endblock %}

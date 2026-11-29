@@ -12,6 +12,12 @@
   </div>
   {% if plan.clue_kind == 'full' %}
   <article class="card scripture quiz-card">{{ scripture_text(v, numbers=false) }}</article>
+  {% elif plan.clue_kind == 'principle' %}
+  <article class="card scripture quiz-card clue-card">
+    <p class="clue-label">Which verse teaches that…</p>
+    <p class="clue-text">{{ plan.clue }}</p>
+    {% if plan.note %}<p class="clue-note">{{ plan.note }}</p>{% endif %}
+  </article>
   {% else %}
   <article class="card scripture quiz-card clue-card">
     <p class="clue-label">{{ 'A sentence from the verse' if plan.clue_kind == 'sentence' else 'A phrase from the verse' }}</p>

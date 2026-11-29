@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_icons.html" import icon %}
 {% from "_rows.html" import verse_row with context %}
 {% block title %}{{ STAGE_TITLES[stage] }} · Featherstone{% endblock %}
 {% block header %}
@@ -19,7 +20,14 @@
 {% block content %}
 <main class="content">
   {% if items %}
-  <div class="list">{% for it in items %}{{ verse_row(it, up_next=(stage == 'backlog' and loop.first)) }}{% endfor %}</div>
+  {% if items|length > 1 %}
+  <div class="list-tools">
+    <input class="input search" type="search" data-search-box placeholder="Search {{ items|length }} verses" aria-label="Search verses by reference or words" autocomplete="off" autocorrect="off" enterkeyhint="search">
+    <nav class="sortbar" aria-label="Sort">{% for key, label in sorts.items() %}<a href="{{ url_for('main.stage', stage=stage, sort=key) }}" class="{{ 'on' if key == sort }}" {% if key == sort %}aria-current="true"{% endif %}>{{ label }}</a>{% endfor %}</nav>
+  </div>
+  {% endif %}
+  <div class="list" data-swipe-list>{% for it in items %}<div class="swipe" data-swipe-row data-vid="{{ it.verse.id }}" data-name="{{ it.verse.display_ref }}" data-ref="{{ it.verse.display_ref|lower }}" data-text="{{ (it.verse.text or '')|lower }}" data-history="{{ 1 if it.verse.reviews else 0 }}" data-url="{{ url_for('main.verse_delete', vid=it.verse.id) }}"><button class="swipe-del" type="button" tabindex="-1">Delete</button>{{ verse_row(it, up_next=(it.verse.id == up_next_id)) }}</div>{% endfor %}</div>
+  <p class="row-sub" data-no-match hidden style="margin: 0 8px;">No verses here match that.</p>
   {% if stage != 'backlog' %}
   <form method="post" action="{{ url_for('main.practice') }}">
     <input type="hidden" name="stage" value="{{ stage }}">
@@ -34,5 +42,100 @@
     <p>{% if stage == 'backlog' %}<a href="{{ url_for('main.add') }}">Add a verse</a> to queue it up.{% else %}Verses arrive here as they move through the program.{% endif %}</p>
   </div>
   {% endif %}
+  <div class="list">
+    <a class="row" href="{{ url_for('main.coverage') }}">
+      <span class="row-main"><span class="row-title">Coverage</span><span class="row-sub">What you know, by book and topic</span></span>
+      <span class="chev">{{ icon('chev', 16) }}</span>
+    </a>
+    <a class="row" href="{{ url_for('main.progress') }}">
+      <span class="row-main"><span class="row-title">Progress</span><span class="row-sub">Verses over time and how reviews are going</span></span>
+      <span class="chev">{{ icon('chev', 16) }}</span>
+    </a>
+  </div>
 </main>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  (function () {
+    // Search: every word you type must start a word of the reference
+    // ("3 ne 27") or appear in the text ("baptized").
+    var box = document.querySelector("[data-search-box]");
+    var rows = Array.prototype.slice.call(document.querySelectorAll("[data-swipe-row]"));
+    var none = document.querySelector("[data-no-match]");
+    function words(s) { return s.split(/[^a-z0-9]+/).filter(Boolean); }
+    rows.forEach(function (r) { r._words = words(r.dataset.ref); });
+    function filter() {
+      var q = words((box.value || "").toLowerCase()), shown = 0;
+      rows.forEach(function (r) {
+        if (!r.isConnected) return;
+        var ok = q.every(function (t) {
+          return r._words.some(function (w) { return w.indexOf(t) === 0; }) || r.dataset.text.indexOf(t) >= 0;
+        });
+        r.hidden = !ok; shown += ok;
+      });
+      none.hidden = shown > 0 || !q.length;
+    }
+    if (box) box.addEventListener("input", filter);
+
+    // Swipe left on a row to show Delete, like iOS Mail.
+    var W = 88, open = null;
+    function setX(r, x, anim) {
+      var a = r.querySelector(".row");
+      a.style.transition = anim ? "transform .2s ease" : "none";
+      a.style.transform = x ? "translateX(" + x + "px)" : "";
+      r.classList.toggle("showing", x < 0);
+    }
+    function close(r) { if (r) { setX(r, 0, true); r.classList.remove("open"); } if (open === r) open = null; }
+    rows.forEach(function (r) {
+      var a = r.querySelector(".row"), sx = 0, sy = 0, base = 0, x = 0, mode = null;
+      r.addEventListener("touchstart", function (e) {
+        if (open && open !== r) close(open);
+        var t = e.touches[0]; sx = t.clientX; sy = t.clientY; mode = null;
+        base = r.classList.contains("open") ? -W : 0; x = base;
+      }, { passive: true });
+      r.addEventListener("touchmove", function (e) {
+        var t = e.touches[0], dx = t.clientX - sx, dy = t.clientY - sy;
+        if (!mode) {
+          if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+          mode = Math.abs(dx) > Math.abs(dy) ? "x" : "y";
+        }
+        if (mode !== "x") return;
+        e.preventDefault();
+        x = Math.min(0, Math.max(-W * 1.3, base + dx));
+        setX(r, x, false);
+      }, { passive: false });
+      r.addEventListener("touchend", function () {
+        if (mode !== "x") return;
+        if (x < -W / 2) { setX(r, -W, true); r.classList.add("open"); open = r; } else close(r);
+        r._swiped = Date.now();
+      });
+      // A swipe isn't a tap; and tapping an open row closes it.
+      a.addEventListener("click", function (e) {
+        if ((r._swiped && Date.now() - r._swiped < 400) || r.classList.contains("open")) {
+          e.preventDefault(); close(r);
+        }
+      });
+      r.querySelector(".swipe-del").addEventListener("click", function () {
+        var name = r.dataset.name;
+        if (r.dataset.history === "1" &&
+            !confirm("Delete " + name + " and its review history? This can't be undone.")) { close(r); return; }
+        var body = new URLSearchParams({ quiet: "1" });
+        fetch(r.dataset.url, { method: "POST", body: body }).then(function (res) {
+          if (!res.ok) throw new Error();
+          r.style.transition = "opacity .2s ease, max-height .25s ease";
+          r.style.maxHeight = r.offsetHeight + "px";
+          requestAnimationFrame(function () { r.style.opacity = "0"; r.style.maxHeight = "0"; });
+          setTimeout(function () {
+            r.remove(); open = null;
+            var n = document.querySelectorAll("[data-swipe-row]").length;
+            var meta = document.querySelector(".title-meta strong");
+            if (meta) meta.textContent = n;
+            if (!n) location.reload();
+          }, 260);
+        }).catch(function () { alert("Couldn't delete " + name + ". Try again."); close(r); });
+      });
+    });
+  })();
+</script>
 {% endblock %}

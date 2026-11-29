@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% block title %}{{ topic_name(slug) }} · Featherstone{% endblock %}
+{% block header %}
+<header class="top">
+  <a class="back" href="{{ url_for('main.coverage') }}">{{ icon('back', 20) }}Coverage</a>
+  <p class="eyebrow">Topic</p>
+  <h1 class="title">{{ topic_name(slug) }}</h1>
+</header>
+{% endblock %}
+{% block content %}
+<main class="content">
+  {% if prs %}
+  <section class="group">
+    <h2 class="eyebrow">Principles</h2>
+    <div class="list">{% for pr, known, queued in prs %}
+      <a class="row" href="{{ url_for('main.principle', pid=pr.id) }}">
+        <span class="row-main">
+          <span class="principle-row">{{ pr.statement }}</span>
+          <span class="row-sub">{% if known %}{% for v, l in known %}{{ v.display_ref }}{{ ' · ' if not loop.last }}{% endfor %}{% else %}None you know yet{% endif %}{% if queued %} · {{ queued|length }} in Backlog{% endif %}</span>
+        </span>
+        <span class="chev">{{ icon('chev', 16) }}</span>
+      </a>
+    {% endfor %}</div>
+  </section>
+  {% else %}
+  <div class="empty"><p class="serif">No principles on {{ topic_name(slug)|lower }} yet</p></div>
+  {% endif %}
+  {% if ai_ready %}
+  <form method="post" action="{{ url_for('main.add') }}" onsubmit="var b=this.querySelector('button'); b.textContent='Finding a verse…'; setTimeout(function(){b.disabled=true;});">
+    <input type="hidden" name="topic" value="{{ topic_name(slug) }}">
+    <button class="btn ghost" type="submit" name="action" value="suggest">{{ icon('spark', 20) }}Find a verse on {{ topic_name(slug)|lower }}</button>
+  </form>
+  {% endif %}
+</main>
+{% endblock %}

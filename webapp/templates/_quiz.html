@@ -8,7 +8,8 @@
 {%- endmacro %}
 
 {% macro stage_pill() -%}
-{% if practice %}<span class="pill">Practice · doesn't count</span>
+{% if random %}<span class="pill">Random · {{ STAGE_TITLES[v.stage] }} · doesn't count</span>
+{% elif practice %}<span class="pill">Practice · doesn't count</span>
 {% elif overdue %}<span class="pill warn">{{ STAGE_TITLES[v.stage] }} · late, counts through {{ open_until|nice_date(true) }}</span>
 {% else %}<span class="pill accent">{{ STAGE_TITLES[v.stage] }} · {{ stage_label|replace('Day ', 'day ')|replace('Week ', 'week ')|replace('Month ', 'month ') }}</span>{% endif %}
 {%- endmacro %}

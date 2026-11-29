@@ -41,12 +41,20 @@ class Verse(db.Model):
     retry_date = db.Column(db.Date)             # practice retry after a missed quiz
     hint_salt = db.Column(db.Integer, nullable=False, default=0)
 
+    # Doctrine topics, comma-separated slugs (scripture/topics.py). None means
+    # never tagged, so the scheduled job tags it; "" means tagged with none.
+    topics = db.Column(db.Text)
+    # When the AI last linked this verse to principles (None = not yet).
+    principles_at = db.Column(db.DateTime)
+
     backlog_pos = db.Column(db.Integer)
     origin = db.Column(db.String(20), default="manual")   # manual | ai | import
     created_at = db.Column(db.DateTime, default=datetime.now)
 
     reviews = db.relationship("Review", back_populates="verse", cascade="all, delete-orphan",
                               order_by="Review.reviewed_at.desc()")
+    links = db.relationship("VersePrinciple", back_populates="verse", cascade="all, delete-orphan",
+                            order_by="VersePrinciple.rank")
 
     # ----- helpers -----
     @property
@@ -57,6 +65,11 @@ class Verse(db.Model):
     def display_ref(self) -> str:
         r = self.ref
         return r.display if r else self.reference
+
+    @property
+    def topic_list(self) -> list[str]:
+        from scripture import topics
+        return topics.parse(self.topics)
 
     @property
     def is_active(self) -> bool:
@@ -88,8 +101,39 @@ class Review(db.Model):
     practice = db.Column(db.Boolean, nullable=False, default=False)
     answer = db.Column(db.Text)
     made_up = db.Column(db.Boolean, nullable=False, default=False, server_default="0")  # practice cleared an extra
+    random = db.Column(db.Boolean, nullable=False, default=False, server_default="0")   # from random practice
+    ref_grade = db.Column(db.String(10))           # "Which verse is this?": exact | overlap | chapter | wrong
 
     verse = db.relationship("Verse", back_populates="reviews")
+
+
+class Principle(db.Model):
+    """A truth several verses can teach, at the level a teacher would ask
+    "Where do the scriptures teach that…?", e.g. "The Holy Ghost sanctifies
+    those who are baptized." Not a topic ("Holy Ghost"), not one verse reworded."""
+    __tablename__ = "principles"
+
+    id = db.Column(db.Integer, primary_key=True)
+    statement = db.Column(db.Text, nullable=False)
+    topic = db.Column(db.String(40))             # a slug from scripture/topics.py
+    created_at = db.Column(db.DateTime, default=datetime.now)
+
+    links = db.relationship("VersePrinciple", back_populates="principle", cascade="all, delete-orphan")
+
+
+class VersePrinciple(db.Model):
+    """A verse teaches a principle; `note` says what this verse adds."""
+    __tablename__ = "verse_principles"
+
+    id = db.Column(db.Integer, primary_key=True)
+    verse_id = db.Column(db.String(36), db.ForeignKey("verses.id"), nullable=False, index=True)
+    principle_id = db.Column(db.Integer, db.ForeignKey("principles.id"), nullable=False, index=True)
+    note = db.Column(db.Text)
+    rank = db.Column(db.Integer, nullable=False, default=0)    # 0 = the verse's main teaching
+    source = db.Column(db.String(10), default="ai")            # ai | user | check
+
+    verse = db.relationship("Verse", back_populates="links")
+    principle = db.relationship("Principle", back_populates="links")
 
 
 class PushSubscription(db.Model):

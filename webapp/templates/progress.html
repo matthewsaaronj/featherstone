@@ -1,0 +1,88 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% block title %}Progress · Featherstone{% endblock %}
+{% block header %}
+<header class="top">
+  <a class="back" href="{{ url_for('main.stage', stage='daily') }}">{{ icon('back', 20) }}Verses</a>
+  <h1 class="title">Progress</h1>
+</header>
+{% endblock %}
+{% block content %}
+<main class="content">
+  <dl class="stat-tiles">
+    <div><dt>Verses you know</dt><dd>{{ p.known }}</dd></div>
+    <div><dt>Past Daily</dt><dd>{{ p.past_daily }}</dd></div>
+    <div><dt>Mastered</dt><dd>{{ p.mastered }}</dd></div>
+  </dl>
+
+  {% if p.series|length > 1 %}
+  {% set W, H = 320, 120 %}
+  {% set top = [p.series[-1].known, 1]|max %}
+  {% set n = p.series|length - 1 %}
+  <section class="group">
+    <h2 class="eyebrow">Verses over time</h2>
+    <div class="card">
+      <svg class="growth" viewBox="0 0 {{ W }} {{ H + 18 }}" role="img" aria-label="Verses you know grew from {{ p.series[0].known }} to {{ p.series[-1].known }}">
+        {% for k in [0.5, 1] %}<line x1="0" x2="{{ W }}" y1="{{ (H - k * H)|round(1) }}" y2="{{ (H - k * H)|round(1) }}" class="grid"/>
+        <text x="0" y="{{ (H - k * H + 12)|round(1) }}" class="axis">{{ (k * top)|round|int }}</text>{% endfor %}
+        <line x1="0" x2="{{ W }}" y1="{{ H }}" y2="{{ H }}" class="base"/>
+        <polyline class="known" points="{% for pt in p.series %}{{ (loop.index0 * W / n)|round(1) }},{{ (H - pt.known * H / top)|round(1) }} {% endfor %}"/>
+        <polyline class="past" points="{% for pt in p.series %}{{ (loop.index0 * W / n)|round(1) }},{{ (H - pt.past * H / top)|round(1) }} {% endfor %}"/>
+        <text x="0" y="{{ H + 15 }}" class="axis">{{ p.series[0].date|nice_date }}</text>
+        <text x="{{ W }}" y="{{ H + 15 }}" class="axis" text-anchor="end">{{ p.series[-1].date|nice_date }}</text>
+      </svg>
+      <p class="legend"><span class="key known"></span>You know {{ p.series[-1].known }}<span class="key past"></span>Past Daily {{ p.series[-1].past }}</p>
+    </div>
+  </section>
+  {% endif %}
+
+  <section class="group">
+    <h2 class="eyebrow">Last 30 days</h2>
+    {% set w = p.last30 %}
+    {% if w.n %}
+    <div class="list">
+      <div class="setting"><span class="row-main"><span class="name">Which verse is this?</span><span class="row-sub">Exact reference from the clue</span></span><span class="stat">{{ w.ref_pct if w.ref_pct is not none else '—' }}{{ '%' if w.ref_pct is not none }}</span></div>
+      <div class="setting"><span class="row-main"><span class="name">Got it</span><span class="row-sub">{{ w.results.got }} got it · {{ w.results.shaky }} shaky · {{ w.results.missed }} missed, of {{ w.n }}</span></span><span class="stat">{{ w.got_pct }}%</span></div>
+      <div class="setting"><span class="row-main"><span class="name">On time</span><span class="row-sub">{% if w.lost %}{{ w.lost }} review{{ 's' if w.lost != 1 }} lost to the window closing{% else %}No reviews lost{% endif %}</span></span><span class="stat">{{ w.on_time_pct if w.on_time_pct is not none else '—' }}{{ '%' if w.on_time_pct is not none }}</span></div>
+      <div class="setting"><span class="row-main"><span class="name">Principle round</span><span class="row-sub">{% if p.recall.asked %}{{ p.recall.answered }} of {{ p.recall.asked }} principles answered{% else %}No rounds yet{% endif %}</span></span><span class="stat">{{ p.recall.pct if p.recall.pct is not none else '—' }}{{ '%' if p.recall.pct is not none }}</span></div>
+    </div>
+    {% else %}<p class="row-sub" style="margin: 0 8px;">No reviews in the last 30 days.</p>{% endif %}
+  </section>
+
+  <section class="group">
+    <h2 class="eyebrow">Got it, week by week</h2>
+    <div class="card week-bars">
+      {% for wk in p.weeks %}
+      <div class="wk" title="Week ending {{ wk.end|nice_date }}: {{ wk.n }} reviews">
+        <span class="wk-pct">{{ wk.got if wk.got is not none else '' }}</span>
+        <span class="wk-bar"><span style="height: {{ wk.got or 0 }}%"></span></span>
+        <span class="wk-day">{{ wk.end.strftime('%-m/%-d') }}</span>
+      </div>
+      {% endfor %}
+    </div>
+  </section>
+
+  {% if p.by_stage %}
+  <section class="group">
+    <h2 class="eyebrow">By stage, all time</h2>
+    <div class="list">
+      {% for row in p.by_stage %}
+      <div class="setting"><span class="row-main"><span class="name">{{ STAGE_TITLES[row.stage] }}</span><span class="row-sub">{{ row.n }} review{{ 's' if row.n != 1 }} · {{ row.missed }}% missed</span></span><span class="stat">{{ row.got }}%</span></div>
+      {% endfor %}
+    </div>
+  </section>
+  {% endif %}
+
+  {% if p.weakest %}
+  <section class="group">
+    <h2 class="eyebrow">Needs the most work</h2>
+    <div class="list">
+      {% for v, n in p.weakest %}
+      <a class="row" href="{{ url_for('main.verse', vid=v.id) }}"><span class="row-main"><span class="row-title">{{ v.display_ref }}</span><span class="row-sub">{{ STAGE_TITLES[v.stage] }} · shaky or missed {{ n }} of the last 4</span></span><span class="chev">{{ icon('chev', 16) }}</span></a>
+      {% endfor %}
+    </div>
+  </section>
+  {% endif %}
+  <p class="row-sub" style="margin: 0 8px;">All time: {{ p.all.n }} reviews, {{ p.all.got_pct or 0 }}% got it{% if p.all.random %}, {{ p.all.random }} from random practice{% endif %}.</p>
+</main>
+{% endblock %}

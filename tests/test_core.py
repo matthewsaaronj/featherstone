@@ -258,7 +258,7 @@ def test_dangling_separator_from_formatting():
 def test_ai_falls_back_when_gpt5_mini_fails(monkeypatch):
     from scripture import ai
     tried = []
-    def fake(model, prompt, key):
+    def fake(model, prompt, key, *rest):
         tried.append(model)
         if model == ai.MODEL:
             raise OSError("unavailable")

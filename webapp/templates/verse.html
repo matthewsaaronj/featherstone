@@ -70,7 +70,52 @@
     </form>{% endif %}
   </div>
   <p class="row-sub" style="margin: -10px 8px 0;">{% if is_up_next %}It starts in Daily on the next auto-add day.{% else %}Up next puts it at the top of the Backlog, so it starts on the next auto-add day.{% endif %}</p>
+  <details class="edit card" style="padding: 4px 16px;">
+    <summary>Change the verses</summary>
+    <form method="post" action="{{ url_for('main.verse_reference', vid=v.id) }}" class="stack" style="padding: 4px 0 16px;">
+      <div class="field">
+        <label for="reference">Reference</label>
+        <input class="input" id="reference" name="reference" value="{{ v.display_ref }}" data-refmask autocomplete="off" autocapitalize="words" required>
+        <p class="help">Widen or narrow the verses. It keeps its place in line; the text is fetched again and its principles are linked again. You can change it only while it's in Backlog.</p>
+      </div>
+      <button class="btn small" type="submit">Save</button>
+    </form>
+  </details>
   {% endif %}
+
+  <section class="group" id="principles">
+    <h2 class="eyebrow">Teaches</h2>
+    {% if v.links %}
+    <div class="list">{% for l in v.links %}
+      <a class="row" href="{{ url_for('main.principle', pid=l.principle_id) }}">
+        <span class="row-main">
+          <span class="principle-row">{{ l.principle.statement }}</span>
+          {% if l.note %}<span class="row-sub">{{ l.note }}</span>{% endif %}
+          {% set others = l.principle.links|rejectattr('verse_id', 'equalto', v.id)|list %}
+          <span class="row-sub">{% if l.principle.topic %}{{ topic_name(l.principle.topic) }}{% endif %}{% if others %} · also {% for o in others %}{{ o.verse.display_ref }}{{ ', ' if not loop.last }}{% endfor %}{% endif %}</span>
+        </span>
+        <span class="chev">{{ icon('chev', 16) }}</span>
+      </a>
+    {% endfor %}</div>
+    {% else %}<p class="row-sub" style="margin: 0 8px;">{% if v.principles_at %}No principles linked.{% else %}Not linked yet{% if ai_ready %}. It’s done automatically within the hour{% endif %}.{% endif %}</p>{% endif %}
+    <details class="edit" style="padding: 0 4px;">
+      <summary>Edit</summary>
+      <form method="post" action="{{ url_for('main.verse_principles', vid=v.id) }}" class="stack" style="padding-top: 8px;">
+        {% for l in v.links %}
+        <div class="field">
+          <label for="note_{{ l.id }}">{{ l.principle.statement }}</label>
+          <textarea class="input" id="note_{{ l.id }}" name="note_{{ l.id }}" rows="2" placeholder="What this verse adds">{{ l.note or '' }}</textarea>
+          <label class="check"><input type="checkbox" name="remove_{{ l.id }}"> Doesn’t teach this; remove</label>
+        </div>
+        {% endfor %}
+        <div class="actions">
+          {% if v.links %}<button class="btn small" type="submit" name="action" value="save">Save</button>{% endif %}
+          {% if ai_ready and v.text %}<button class="btn ghost small" type="submit" name="action" value="relink">{{ icon('spark', 18) }}Ask AI again</button>{% endif %}
+        </div>
+        <p class="help">Notes you edit are kept when the AI looks again.</p>
+      </form>
+    </details>
+  </section>
 
   <article class="group" style="gap: 10px;">
     <div class="section-head" style="padding: 0 4px;">

@@ -1,4 +1,4 @@
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 import pytest
 
@@ -258,8 +258,8 @@ def test_needs_work_and_also_carry(app):
     svc.record_review(b, "shaky", "both", DAY + timedelta(days=1))
     db.session.commit()
     assert svc.needs_work(b) and not svc.needs_work(a)
-    carry, n = svc.also_carry(a)
-    assert carry == b and n == 2
+    [carry] = svc.also_carry(a, DAY)
+    assert carry.verse == b and carry.shaky == 2 and carry.reason == "needs_work"
     app.config["TODAY_OVERRIDE"] = (DAY + timedelta(days=2)).isoformat()
     svc.pin_memorize(a, DAY)
     db.session.commit()
@@ -676,3 +676,340 @@ def test_memorizing_row_on_today_practice_on_verse_page(app):
 def test_notecard_without_a_verse_goes_back_to_today(app):
     r = app.test_client().get("/memorize")
     assert r.status_code == 302 and r.headers["Location"].endswith("/")
+
+
+# ---------------- topics, coverage, recall, forecast ----------------
+
+def _no_autoadd():
+    cfg = svc.get_settings()
+    cfg["auto_add"]["every_n_days"] = 0
+    svc.save_settings(cfg)
+
+
+def _active(ref, tags):
+    v = svc.add_verse(ref).verse
+    v.topics = tags
+    svc.start_verse(v, DAY)
+    db.session.commit()
+    return v
+
+
+def test_topics_parse_and_match_names():
+    from scripture import topics
+    assert topics.from_names("Prayer, Faith\nnot a topic, prayer") == ["prayer", "faith"]
+    assert topics.parse("faith,bogus,prayer") == ["faith", "prayer"]  # list order
+    assert topics.work_of("Alma") == "Book of Mormon"
+    assert topics.work_of("Doctrine and Covenants") == "Doctrine and Covenants"
+    assert topics.work_of("Moses") == "Pearl of Great Price"
+    assert topics.work_of("Romans") == "New Testament"
+
+
+def test_coverage_counts_known_verses(app):
+    _no_autoadd()
+    _active("Alma 32:21", "faith")
+    _active("Moroni 10:4", "prayer,revelation")
+    svc.add_verse("Doctrine and Covenants 88:63").verse.topics = "prayer"   # Backlog: not known yet
+    db.session.commit()
+    cov = svc.coverage()
+    assert cov["total"] == 2
+    assert cov["works"]["Book of Mormon"]["n"] == 2
+    assert cov["works"]["Doctrine and Covenants"]["n"] == 0
+    prayer = next(t for t in cov["covered"] if t["slug"] == "prayer")
+    assert prayer["n"] == 1 and prayer["queued"] == 1
+    assert any(t["slug"] == "temples" for t in cov["gaps"])
+    page = app.test_client().get("/coverage").get_data(as_text=True)
+    assert "Not covered yet" in page and "Faith 1" in page
+
+
+def test_forecast_grows_with_pace(app):
+    _no_autoadd()
+    _active("Alma 32:21", "")
+    cfg = svc.get_settings()
+    off = svc.forecast(DAY, cfg, 0)
+    assert off["added"] == 0 and off["months"][0] > 0      # the one Daily verse
+    every3 = svc.forecast(DAY, cfg, 3)
+    every7 = svc.forecast(DAY, cfg, 7)
+    assert every3["added"] > every7["added"] > 0
+    assert every3["y2"] > every7["y2"] > off["y2"]
+    assert 9 <= every3["y2"] <= 15                          # ~ (7+4+24)/3
+    assert "data-forecast" in app.test_client().get("/settings").get_data(as_text=True)
+
+
+def test_random_practice_skips_due_and_feeds_needs_work(app):
+    _no_autoadd()
+    due = _active("Alma 32:21", "")               # Daily, due today
+    later = _active("Ether 12:27", "")
+    later.due_date = DAY + timedelta(days=3)      # not due today
+    db.session.commit()
+    assert svc.random_practice_ids(DAY) == [later.id]
+    client = app.test_client()
+    r = client.post("/practice", data={"random": "1"})
+    assert r.location.endswith("/review")
+    page = client.get("/review").get_data(as_text=True)
+    assert "Random · Daily" in page
+    for _ in range(2):
+        client.post(f"/review/{later.id}/check", data={"answer": "Moroni 1:1"})
+        client.post(f"/review/{later.id}/grade", data={"result": "missed", "mode": "both"})
+        with client.session_transaction() as s:
+            s["sitting"]["seen"] = []                 # go round again
+    rs = [r for r in later.reviews if r.random]
+    assert len(rs) == 2 and all(r.practice and r.ref_grade == "wrong" for r in rs)
+    assert later.done == 0                          # didn't count
+    assert svc.needs_work(later)                    # but it flags the verse
+    assert due.id not in svc.random_practice_ids(DAY)
+
+
+def test_progress_page(app):
+    _no_autoadd()
+    v = _active("Alma 32:21", "")
+    svc.record_review(v, "got", "both", DAY, answer="Alma 32:21", ref_grade="exact")
+    p = svc.progress_report(DAY)
+    assert p["known"] == 1 and p["last30"]["got_pct"] == 100 and p["last30"]["ref_pct"] == 100
+    page = app.test_client().get("/progress").get_data(as_text=True)
+    assert "Which verse is this?" in page and "Verses you know" in page
+
+
+def test_missed_open_review_is_carried_first(app):
+    _no_autoadd()
+    cfg = svc.get_settings()
+    mem = _active("Alma 32:21", "")
+    weak = _active("Ether 12:27", "")
+    for i in range(2):
+        svc.record_review(weak, "shaky", "both", DAY + timedelta(days=i))
+    m = _active("Moroni 10:4", "")
+    m.apply(svc.schedule.place("monthly", DAY, DAY.weekday(), DAY.day, cfg))
+    db.session.commit()
+    assert m.due_date == DAY
+    svc.record_review(m, "missed", "both", DAY)          # missed, still open
+    assert m.retry_date == DAY + timedelta(days=1)
+    carry = svc.also_carry(mem, DAY)
+    assert [c.verse for c in carry] == [m, weak]
+    assert carry[0].reason == "missed" and carry[0].until == DAY + timedelta(days=7)
+    svc.record_review(m, "got", "both", DAY + timedelta(days=1))   # got it the next day
+    assert [c.verse for c in svc.also_carry(mem, DAY + timedelta(days=1))] == [weak]
+
+
+def test_random_practice_picks_five(app):
+    _no_autoadd()
+    for i, ref in enumerate(["Alma 1:1", "Alma 2:1", "Alma 3:1", "Alma 4:1", "Alma 5:1", "Alma 6:1", "Alma 7:1"]):
+        v = _active(ref, "")
+        v.due_date = DAY + timedelta(days=3)
+    db.session.commit()
+    ids = svc.random_practice_ids(DAY)
+    assert len(ids) == 5 and len(set(ids)) == 5
+
+
+# ---------------- principles ----------------
+
+from webapp.models import Principle, VersePrinciple
+
+
+def _place(v, stage, cfg=None):
+    cfg = cfg or svc.get_settings()
+    v.apply(svc.schedule.place(stage, DAY, DAY.weekday(), DAY.day, cfg))
+    db.session.commit()
+
+
+def _link(v, pr, note=""):
+    v.links.append(VersePrinciple(principle=pr, note=note, source="ai"))
+    v.principles_at = svc.datetime.now()
+    svc._sync_topics(v)
+    db.session.commit()
+
+
+def test_link_verse_reuses_principles(app, monkeypatch):
+    monkeypatch.setattr(svc.ai, "available", lambda *a, **k: True)
+    a = svc.add_verse("3 Nephi 27:20").verse
+    b = svc.add_verse("Moroni 6:4").verse
+    monkeypatch.setattr(svc.ai, "link_principles", lambda ref, text, catalog, names, api_key=None: [
+        {"id": None, "statement": "The Holy Ghost sanctifies those who are baptized.",
+         "topic": "Holy Ghost", "note": "stand spotless at the last day"}])
+    assert svc.link_verse(a)
+    pr = Principle.query.one()
+    monkeypatch.setattr(svc.ai, "link_principles", lambda ref, text, catalog, names, api_key=None: [
+        {"id": catalog[0][0], "statement": "", "topic": "", "note": "cleansed, then numbered"}])
+    assert svc.link_unlinked() == 1
+    assert Principle.query.count() == 1 and len(pr.links) == 2
+    assert b.topic_list == ["holy-ghost"] and b.links[0].note == "cleansed, then numbered"
+    # a note you edit survives the AI looking again
+    b.links[0].source = "user"
+    db.session.commit()
+    assert svc.link_verse(b) and len(b.links) == 1 and b.links[0].source == "user"
+
+
+def test_tidy_merges_duplicates(app, monkeypatch):
+    monkeypatch.setattr(svc.ai, "available", lambda *a, **k: True)
+    a, b = svc.add_verse("Alma 32:21").verse, svc.add_verse("Ether 12:6").verse
+    p1, p2 = Principle(statement="Faith is hoping for unseen things that are true."), Principle(statement="Faith is hope in what is true but unseen.")
+    db.session.add_all([p1, p2]); db.session.commit()
+    _link(a, p1); _link(b, p2)
+    monkeypatch.setattr(svc.ai, "tidy_principles", lambda catalog, api_key=None: {
+        "merge": [{"keep": p1.id, "drop": [p2.id], "statement": "Faith is hope in true things not yet seen."}]})
+    assert svc.tidy_principles()["merged"] == 1
+    assert Principle.query.count() == 1 and len(p1.links) == 2
+    assert p1.statement.startswith("Faith is hope in true")
+
+
+def test_check_other_verse_links_yours(app, monkeypatch):
+    monkeypatch.setattr(svc.ai, "available", lambda *a, **k: True)
+    a, b = _active("Alma 32:21", ""), _active("Ether 12:6", "")
+    pr = Principle(statement="Faith is hope in true things not yet seen.")
+    db.session.add(pr); db.session.commit()
+    _link(a, pr)
+    monkeypatch.setattr(svc.ai, "judge", lambda st, ref, text, api_key=None: {"teaches": True, "note": "a trial of faith"})
+    res = app.test_client().post(f"/principles/{pr.id}/check", data={"reference": "ether 12:6"}).get_json()
+    assert res["teaches"] and res["mine"] and res["vid"] == b.id
+    assert len(pr.links) == 2
+    monkeypatch.setattr(svc.ai, "judge", lambda st, ref, text, api_key=None: {"teaches": False, "note": ""})
+    res = svc.check_other_verse(pr, "Moroni 10:4")
+    assert res["ok"] and not res["teaches"]
+
+
+def test_principle_round_comes_first(app):
+    _no_autoadd()
+    a, b = _active("3 Nephi 27:20", ""), _active("Moroni 6:4", "")
+    _place(a, "weekly")
+    pr = Principle(statement="The Holy Ghost sanctifies those who are baptized.", topic="holy-ghost")
+    db.session.add(pr); db.session.commit()
+    _link(a, pr, "stand spotless"); _link(b, pr, "cleansed")
+    assert svc.weekly_round(DAY) == [pr]
+    client = app.test_client()
+    today_page = client.get("/").get_data(as_text=True)
+    assert "principle round" in today_page
+    r = client.get("/review?start=1")
+    assert "/round?then=review" in r.location
+    page = client.get(r.location).get_data(as_text=True)
+    assert "Name a verse that teaches that the Holy Ghost sanctifies those who are baptized?" in page
+    assert "You know 2" in page and "1 in 3 Nephi" in page and "stand spotless" in page
+    r = client.post("/round", data={"then": "review", "pid": str(pr.id), f"n_{pr.id}_{a.id}": "on"})
+    assert "/review?start=1" in r.location
+    # One verse answers it; the verse you didn't name isn't counted against you.
+    rs = [r for r in Review.query.filter_by(mode="principle")]
+    assert [r.result for r in rs] == ["got"] and rs[0].verse_id == a.id and rs[0].practice and not rs[0].counted
+    assert svc.progress_report(DAY)["recall"]["answered"] == 1
+    assert svc.weekly_round(DAY) is None and svc.weekly_round(DAY + timedelta(days=7)) == [pr]
+    assert svc.single_witness() == []
+
+
+def test_principle_clue_only_when_unique(app):
+    _no_autoadd()
+    cfg = svc.get_settings()
+    a, b = _active("Alma 32:21", ""), _active("Ether 12:6", "")
+    _place(a, "monthly", cfg)
+    pr = Principle(statement="Faith is hope in true things not yet seen.")
+    db.session.add(pr); db.session.commit()
+    _link(a, pr, "not a perfect knowledge")
+    kinds = {svc.review_plan(a, DAY + timedelta(days=i), cfg).clue_kind for i in range(40)}
+    assert "principle" in kinds and "phrase" in kinds
+    plan = next(svc.review_plan(a, DAY + timedelta(days=i), cfg) for i in range(40)
+                if svc.review_plan(a, DAY + timedelta(days=i), cfg).clue_kind == "principle")
+    assert plan.clue == pr.statement and plan.note == "not a perfect knowledge"
+    _link(b, pr)      # now two verses you know teach it: not a fair one-answer question
+    kinds = {svc.review_plan(a, DAY + timedelta(days=i), cfg).clue_kind for i in range(40)}
+    assert "principle" not in kinds
+
+
+def test_round_grades_typed_references(app, monkeypatch):
+    _no_autoadd()
+    a, b, c = _active("3 Nephi 27:20", ""), _active("Moroni 6:4", ""), _active("Alma 32:21", "")
+    pr = Principle(statement="The Holy Ghost sanctifies those who are baptized.")
+    db.session.add(pr); db.session.commit()
+    _link(a, pr); _link(b, pr)
+    res = svc.match_answers(pr, ["3 ne 27:20", "nonsense", ""])
+    assert res["named"] == [a.id] and res["bad"] == ["nonsense"] and res["others"] == []
+    monkeypatch.setattr(svc.ai, "available", lambda *a, **k: True)
+    monkeypatch.setattr(svc.ai, "judge", lambda st, ref, text, api_key=None: {"teaches": True, "note": "n"})
+    res = app.test_client().post(f"/principles/{pr.id}/answer",
+                                 data={"ref": ["Moroni 6:4", "Alma 32:21"]}).get_json()
+    assert res["named"] == [b.id]
+    assert res["others"][0]["vid"] == c.id and res["others"][0]["teaches"]
+    _place(a, "weekly")
+    assert page_has_box(app)
+
+
+def page_has_box(app):
+    return "data-answer-input" in app.test_client().get("/round").get_data(as_text=True)
+
+
+def test_round_grades_the_questions_shown(app):
+    _no_autoadd()
+    a, b = _active("3 Nephi 27:20", ""), _active("Alma 32:21", "")
+    _place(a, "weekly"); _place(b, "weekly")
+    p1 = Principle(statement="The Holy Ghost sanctifies those who are baptized.")
+    p2 = Principle(statement="Faith is hope in true things not yet seen.")
+    db.session.add_all([p1, p2]); db.session.commit()
+    _link(a, p1); _link(b, p2)
+    client = app.test_client()
+    assert "data-q" in client.get("/round").get_data(as_text=True)
+    shown = svc._round_state()["current"]
+    # the week's pick changes while the page is open
+    svc.kv_set("principle_round", svc.json.dumps({"asked": {}, "current": [999]}))
+    db.session.commit()
+    client.post("/round", data={"pid": [str(i) for i in shown],
+                                f"n_{p1.id}_{a.id}": "on", f"n_{p2.id}_{b.id}": "on"})
+    rs = Review.query.filter_by(mode="principle").all()
+    assert len(rs) == 2 and all(r.result == "got" for r in rs)
+
+
+def test_missed_principle_comes_back_first(app):
+    _no_autoadd()
+    vs = [_active(f"Alma {i}:1", "") for i in range(1, 8)]
+    prs = []
+    for i, v in enumerate(vs):
+        _place(v, "weekly")
+        pr = Principle(statement=f"Truth number {i}.")
+        db.session.add(pr); db.session.commit()
+        _link(v, pr); prs.append(pr)
+    first = svc.weekly_round(DAY)
+    assert len(first) == svc.ROUND_SIZE
+    miss = first[0]
+    results = {p.id: {p.links[0].verse_id: p is not miss} for p in first}
+    assert svc.record_round(results, DAY) == (svc.ROUND_SIZE - 1, svc.ROUND_SIZE)
+    assert not Review.query.filter_by(mode="principle", answer=str(miss.id)).count()
+    nxt = svc.weekly_round(DAY + timedelta(days=7))
+    assert nxt[0] == miss
+    assert set(p.id for p in prs) - set(p.id for p in first) <= set(p.id for p in nxt)
+
+
+def test_change_backlog_reference(app, monkeypatch):
+    _no_autoadd()
+    monkeypatch.setattr(svc.texts, "fetch", lambda ref: (f"text of {ref}", "test"))
+    v = svc.add_verse("Alma 32:21").verse
+    other = svc.add_verse("Alma 32:27").verse
+    pr = Principle(statement="Faith is hope in true things not yet seen.")
+    db.session.add(pr); db.session.commit()
+    _link(v, pr); v.principles_at = datetime.now(); db.session.commit()
+    vid, pos = v.id, v.backlog_pos
+    client = app.test_client()
+    client.post(f"/verse/{vid}/reference", data={"reference": "Alma 32:21-28"})
+    v = db.session.get(Verse, vid)
+    assert v.display_ref == "Alma 32:21" and "overlaps" in client.get(f"/verse/{vid}").get_data(as_text=True)
+    client.post(f"/verse/{vid}/reference", data={"reference": "Alma 32:21-23"})
+    v = db.session.get(Verse, vid)
+    assert v.id == vid and v.display_ref == "Alma 32:21–23" and v.verse_end == 23 and v.backlog_pos == pos
+    assert v.text == "text of Alma 32:21-23" and v.links == [] and v.principles_at is None
+    assert db.session.get(Principle, pr.id) is None           # no verse teaches it now
+    svc.start_verse(v, DAY); db.session.commit()
+    res = svc.change_reference(v, "Alma 32:21")
+    assert res.error and "Backlog" in res.error and v.verse_end == 23
+    assert other.verse_start == 27
+
+
+def test_stage_sort_search_and_quiet_delete(app, monkeypatch):
+    _no_autoadd()
+    monkeypatch.setattr(svc.texts, "fetch", lambda ref: (f"text of {ref}", "test"))
+    a = svc.add_verse("Moroni 10:4").verse
+    b = svc.add_verse("2 Nephi 2:25").verse
+    c = svc.add_verse("Alma 32:21").verse
+    client = app.test_client()
+    page = client.get("/stage/backlog").get_data(as_text=True)
+    assert "data-search-box" in page and "Queue" in page
+    assert page.index("Moroni 10:4") < page.index("2 Nephi 2:25")
+    page = client.get("/stage/backlog?sort=book").get_data(as_text=True)
+    assert page.index("2 Nephi 2:25") < page.index("Alma 32:21") < page.index("Moroni 10:4")
+    assert "Up next" in page
+    # the verse page's swipe order follows the chosen sort
+    vp = client.get(f"/verse/{c.id}").get_data(as_text=True)
+    assert "2 of 3" in vp
+    r = client.post(f"/verse/{b.id}/delete", data={"quiet": "1"})
+    assert r.status_code == 204 and db.session.get(Verse, b.id) is None

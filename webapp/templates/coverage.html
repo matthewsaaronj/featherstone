@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% block title %}Coverage · Featherstone{% endblock %}
+{% block header %}
+<header class="top">
+  <a class="back" href="{{ url_for('main.stage', stage='daily') }}">{{ icon('back', 20) }}Verses</a>
+  <div class="title-row">
+    <h1 class="title">Coverage</h1>
+    <p class="title-meta"><strong>{{ cov.total }}</strong> verse{{ 's' if cov.total != 1 }} you know</p>
+  </div>
+</header>
+{% endblock %}
+{% block content %}
+<main class="content">
+  <section class="group">
+    <h2 class="eyebrow">By book</h2>
+    <div class="card cov-works">
+      {% for w, info in cov.works.items() %}
+      <div class="cov-work{{ ' zero' if not info.n }}">
+        <span class="cov-name">{{ w }}</span>
+        <span class="cov-bar"><span style="width: {{ (100 * info.n / cov.most)|round|int }}%"></span></span>
+        <span class="cov-n">{{ info.n }}</span>
+        {% if info.books and not (info.books|length == 1 and info.books[0][0] == w) %}<span class="cov-books">{% for b, n in info.books %}<span class="nw">{{ b }} {{ n }}</span>{{ ' · ' if not loop.last }}{% endfor %}</span>{% endif %}
+      </div>
+      {% endfor %}
+    </div>
+  </section>
+
+  <section class="group">
+    <h2 class="eyebrow">By topic</h2>
+    {% if cov.covered %}
+    <div class="pills">{% for t in cov.covered %}<a class="pill accent" href="{{ url_for('main.topic', slug=t.slug) }}">{{ t.name }} {{ t.n }}</a>{% endfor %}</div>
+    {% else %}<p class="row-sub" style="margin: 0 8px;">No topics yet. Verses are linked to principles automatically within the hour{% if not ai_ready %} once an OpenAI key is set in Settings{% endif %}.</p>{% endif %}
+  </section>
+
+  {% if cov.gaps %}
+  <section class="group">
+    <h2 class="eyebrow">Not covered yet</h2>
+    <div class="pills">{% for t in cov.gaps %}<a class="pill warn" href="{{ url_for('main.topic', slug=t.slug) }}">{{ t.name }}{% if t.queued %} · {{ t.queued }} in Backlog{% endif %}</a>{% endfor %}</div>
+    <p class="row-sub" style="margin: 0 8px;">Open a topic to find a verse on it.</p>
+  </section>
+  {% endif %}
+
+  {% if single %}
+  <section class="group">
+    <h2 class="eyebrow">One witness so far</h2>
+    <div class="list">{% for pr, v in single %}
+      <a class="row" href="{{ url_for('main.principle', pid=pr.id) }}"><span class="row-main"><span class="principle-row">{{ pr.statement }}</span><span class="row-sub">Only {{ v.display_ref }}</span></span><span class="chev">{{ icon('chev', 16) }}</span></a>
+    {% endfor %}</div>
+    <p class="row-sub" style="margin: 0 8px;">Principles you know just one verse for. Open one to find a second witness.</p>
+  </section>
+  {% endif %}
+
+  {% if cov.untagged %}<p class="row-sub" style="margin: 0 8px;">{{ cov.untagged }} verse{{ 's aren’t' if cov.untagged != 1 else ' isn’t' }} linked to principles yet{% if ai_ready %}; that’s done automatically within the hour{% endif %}.</p>{% endif %}
+</main>
+{% endblock %}

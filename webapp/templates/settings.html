@@ -84,6 +84,17 @@
         <span class="row-main"><label class="name" for="every_n_days">Add a new verse every</label><span class="row-sub">Days between automatic adds. 0 turns it off.{% if last_auto_added %} Last added {{ last_auto_added }}.{% endif %}</span></span>
         <input class="input num" type="number" inputmode="numeric" min="0" max="365" id="every_n_days" name="every_n_days" value="{{ cfg.auto_add.every_n_days }}">
       </div>
+      <div class="forecast" data-forecast aria-live="polite">
+        <span class="row-main"><span class="name">Load forecast</span><span class="row-sub" data-fc-note></span></span>
+        <div class="forecast-bars" data-fc-bars aria-hidden="true"></div>
+        <div class="forecast-axis" aria-hidden="true"><span>Now</span><span>1 year</span><span>2 years</span></div>
+        <dl class="forecast-stats">
+          <div><dt>Now</dt><dd data-fc="now"></dd></div>
+          <div><dt>In 1 year</dt><dd data-fc="y1"></dd></div>
+          <div><dt>In 2 years</dt><dd data-fc="y2"></dd></div>
+        </dl>
+        <p class="row-sub" style="margin: 0;">Reviews a day, on average, if each is done on time.</p>
+      </div>
       <div class="setting">
         <span class="row-main"><label class="name" for="daily_limit">Daily limit</label><span class="row-sub">Skip automatic adds while Daily has this many verses. Adding by hand always works. 0 means no limit.</span></span>
         <input class="input num" type="number" inputmode="numeric" min="0" max="100" id="daily_limit" name="daily_limit" value="{{ cfg.auto_add.daily_limit }}">
@@ -148,6 +159,40 @@
 {% endblock %}
 {% block scripts %}
 <script>
+  // Load forecast: redraws as you change "Add a new verse every".
+  (function () {
+    var box = document.querySelector("[data-forecast]"), input = document.getElementById("every_n_days");
+    if (!box || !input) return;
+    var data = {{ forecasts|tojson }}, backlog = {{ backlog_n }}, HEAVY = 18;
+    var bars = box.querySelector("[data-fc-bars]"), note = box.querySelector("[data-fc-note]");
+    function draw() {
+      var n = Math.max(0, parseInt(input.value, 10) || 0), f = data[Math.min(n, 14)];
+      var top = Math.max(HEAVY, Math.max.apply(null, f.months));
+      bars.innerHTML = "";
+      f.months.forEach(function (v) {
+        var i = document.createElement("i");
+        i.style.height = Math.max(2, Math.round(v / top * 64)) + "px";
+        if (v > HEAVY) i.className = "heavy";
+        bars.appendChild(i);
+      });
+      ["now", "y1", "y2"].forEach(function (k) { box.querySelector('[data-fc="' + k + '"]').textContent = f[k]; });
+      var t;
+      if (!n) t = "Automatic adds are off, so this is just the verses you have now.";
+      else {
+        t = "About " + f.added + " new verses over two years.";
+        if (backlog) {
+          var months = Math.round(backlog * n / 30.44);
+          t += " Your " + backlog + " Backlog verse" + (backlog === 1 ? "" : "s") + " last " +
+               (months < 1 ? "under a month" : "about " + months + " month" + (months === 1 ? "" : "s")) + ".";
+        }
+        if (n > 14) t += " (Shown for every 14 days.)";
+      }
+      if (Math.max.apply(null, f.months) > HEAVY) t += " The orange months may be more than a day comfortably holds.";
+      note.textContent = t;
+    }
+    input.addEventListener("input", draw);
+    draw();
+  })();
   // Preview the theme as soon as it's picked; Save keeps it.
   document.querySelectorAll('input[name="theme"]').forEach(function (r) {
     r.addEventListener('change', function () {

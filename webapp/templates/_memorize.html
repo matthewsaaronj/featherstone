@@ -1,6 +1,6 @@
 {% from "_icons.html" import icon %}
 {# The verse of the day: one row on Today. Practice happens on the verse page. #}
-{% macro memorize_row(v, extra=none) %}
+{% macro memorize_row(v, extra=none) %}{# extra: a list of services.Carry #}
 <section class="group">
   <h2 class="eyebrow">Memorizing</h2>
   <div class="list">
@@ -11,16 +11,17 @@
       </span>
       <span class="chev">{{ icon('chev', 16) }}</span>
     </a>
-    {% if extra %}{% set ev, n = extra %}
-    <a class="row" href="{{ url_for('main.memorize_verse', vid=ev.id) }}">
+    {% for c in extra or [] %}
+    <a class="row" href="{{ url_for('main.memorize_verse', vid=c.verse.id) }}">
       <span class="row-main">
         <span class="row-sub">Also carry</span>
-        <span class="row-title">{{ ev.display_ref }}</span>
-        <span class="row-sub"><span class="warn">Shaky or missed {{ n }} of the last 4</span></span>
+        <span class="row-title">{{ c.verse.display_ref }}</span>
+        {% if c.reason == 'missed' %}<span class="row-sub"><span class="warn">Missed its {{ STAGE_TITLES[c.verse.stage]|lower }} review · counts if you get it by {{ c.until|nice_date(true) }}</span></span>
+        {% else %}<span class="row-sub"><span class="warn">Shaky or missed {{ c.shaky }} of the last 4</span></span>{% endif %}
       </span>
       <span class="chev">{{ icon('chev', 16) }}</span>
     </a>
-    {% endif %}
+    {% endfor %}
   </div>
 </section>
 {% endmacro %}
