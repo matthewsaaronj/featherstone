@@ -1013,3 +1013,39 @@ def test_stage_sort_search_and_quiet_delete(app, monkeypatch):
     assert "2 of 3" in vp
     r = client.post(f"/verse/{b.id}/delete", data={"quiet": "1"})
     assert r.status_code == 204 and db.session.get(Verse, b.id) is None
+
+
+def test_carry_practice_never_counts(app):
+    _no_autoadd()
+    a, b = _active("Alma 32:21", ""), _active("Ether 12:27", "")      # both due today
+    svc.record_review(b, "shaky", "both", DAY - timedelta(days=2), random=True)
+    svc.record_review(b, "shaky", "both", DAY - timedelta(days=1), random=True)
+    b.due_date = DAY
+    svc.pin_memorize(a, DAY); db.session.commit()
+    assert set(svc.carry_practice_ids(DAY)) == {a.id, b.id}
+    client = app.test_client()
+    assert "Practice these 2" in client.get("/").get_data(as_text=True)
+    def state():
+        db.session.expire_all()
+        return [(v.stage, v.done, v.extra, v.due_date, v.retry_date, v.hint_salt, len(v.reviews), svc.shaky_count(v))
+                for v in (a, b)]
+    before, due = state(), svc.today_view(DAY)["n_due"]
+    client.post("/practice", data={"carry": "1"})
+    with client.session_transaction() as s:
+        ids, clue_day = s["sitting"]["set"], s["sitting"]["clue_day"]
+    assert clue_day != DAY.isoformat()                    # not the real review's clue
+    for vid, result in zip(ids, ["got", "missed"]):
+        page = client.get("/review").get_data(as_text=True)
+        assert "Just practice" in page
+        client.post(f"/review/{vid}/check", data={"answer": "Moroni 1:1"})
+        assert 'name="carry"' in client.get("/review").get_data(as_text=True)
+        client.post(f"/review/{vid}/grade", data={"result": result, "mode": "both", "carry": "1"})
+    assert "Practice again" in client.get("/review").get_data(as_text=True)
+    assert state() == before and svc.today_view(DAY)["n_due"] == due
+    # an old practice page posted after the real review starts isn't recorded
+    client.get("/review?start=1")
+    client.post(f"/review/{a.id}/grade", data={"result": "got", "mode": "both", "carry": "1"})
+    assert state() == before
+    # and the real review still counts
+    client.post(f"/review/{a.id}/grade", data={"result": "got", "mode": "both"})
+    assert state()[0][1] == before[0][1] + 1

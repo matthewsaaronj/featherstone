@@ -8,7 +8,8 @@
 {%- endmacro %}
 
 {% macro stage_pill() -%}
-{% if random %}<span class="pill">Random · {{ STAGE_TITLES[v.stage] }} · doesn't count</span>
+{% if carry %}<span class="pill">Just practice · doesn't count</span>
+{% elif random %}<span class="pill">Random · {{ STAGE_TITLES[v.stage] }} · doesn't count</span>
 {% elif practice %}<span class="pill">Practice · doesn't count</span>
 {% elif overdue %}<span class="pill warn">{{ STAGE_TITLES[v.stage] }} · late, counts through {{ open_until|nice_date(true) }}</span>
 {% else %}<span class="pill accent">{{ STAGE_TITLES[v.stage] }} · {{ stage_label|replace('Day ', 'day ')|replace('Week ', 'week ')|replace('Month ', 'month ') }}</span>{% endif %}
@@ -23,6 +24,7 @@
 {% macro grade_buttons(mode, suggested=none, answer='') -%}
 <form method="post" action="{{ url_for('main.review_grade', vid=v.id) }}" class="grade">
   <input type="hidden" name="mode" value="{{ mode }}">
+  {% if carry %}<input type="hidden" name="carry" value="1">{% endif %}
   {% if answer %}<input type="hidden" name="answer" value="{{ answer }}">{% endif %}
   <button class="grade-btn missed {{ 'pick' if suggested == 'missed' }}" type="submit" name="result" value="missed">Missed</button>
   <button class="grade-btn shaky {{ 'pick' if suggested == 'shaky' }}" type="submit" name="result" value="shaky">Shaky</button>

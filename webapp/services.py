@@ -741,6 +741,15 @@ def also_carry(exclude: Optional[Verse], on: Optional[date] = None) -> list[Carr
     return (missed + [c for _, c in weak])[:CARRY_MAX]
 
 
+def carry_practice_ids(on: date) -> list[str]:
+    """The verse of the day and the ones to carry with it, shuffled."""
+    import random as _random
+    m = memorize_verse()
+    ids = ([m.id] if m else []) + [c.verse.id for c in also_carry(m, on)]
+    _random.shuffle(ids)
+    return ids
+
+
 def choice_options(v: Verse, on: date) -> list[refs.Ref]:
     program = [x.ref for x in Verse.query.filter(Verse.id != v.id).all() if x.ref]
     seed = int(texts.sha1(f"{v.id}|{on.isoformat()}|choices")[:8], 16)

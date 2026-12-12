@@ -7,7 +7,7 @@
   </div>
   <h1 class="title" style="text-align: center;">{% if random %}Random practice finished{% elif practice_set %}Practice finished{% elif s.done %}All done for today{% else %}Nothing to review{% endif %}</h1>
   {% if s.done %}
-  <p class="done-sub">{{ s.done }} verse{{ 's' if s.done != 1 }} reviewed</p>
+  <p class="done-sub">{{ s.done }} verse{{ 's' if s.done != 1 }} {{ 'practiced' if carry else 'reviewed' }}</p>
   <div class="tally">
     <div><strong class="got">{{ s.results.got }}</strong><span>Got it</span></div>
     <div><strong class="shaky">{{ s.results.shaky }}</strong><span>Shaky</span></div>
@@ -18,6 +18,8 @@
   {% else %}
   <p class="done-sub">Everything due today is finished.</p>
   {% endif %}
+  {% if carry %}<p class="done-note">Just practice: nothing here changed your verses or your daily review.</p>
+  <form method="post" action="{{ url_for('main.practice') }}"><input type="hidden" name="carry" value="1"><button class="btn secondary" type="submit">Practice again</button></form>{% endif %}
   {% if random %}<form method="post" action="{{ url_for('main.practice') }}"><input type="hidden" name="random" value="1"><button class="btn secondary" type="submit">5 more</button></form>{% endif %}
   <a class="btn" href="{{ url_for('main.index') }}">Back to Today</a>
 </main>

@@ -23,5 +23,12 @@
     </a>
     {% endfor %}
   </div>
+  {% if extra %}
+  <form method="post" action="{{ url_for('main.practice') }}" class="random-practice">
+    <input type="hidden" name="carry" value="1">
+    <button class="btn secondary" type="submit">Practice these {{ extra|length + 1 }}</button>
+    <p class="row-sub">Just practice. Your daily review is separate.</p>
+  </form>
+  {% endif %}
 </section>
 {% endmacro %}

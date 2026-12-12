@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import date
+from datetime import date, timedelta
 from typing import Optional
 
 from flask import (Blueprint, abort, current_app, flash, redirect, render_template,
@@ -488,6 +488,12 @@ def _new_sitting(verse_ids: list[str] | None = None) -> dict:
             "results": {"got": 0, "shaky": 0, "missed": 0}}
 
 
+def _clue_day(s: dict) -> date:
+    """The date clues are picked from. Carry practice uses its own, so it never
+    shows the clue that day's real review will ask with."""
+    return date.fromisoformat(s["clue_day"]) if s.get("clue_day") else today()
+
+
 def _sitting() -> dict:
     s = session.get("sitting")
     if not s or s.get("day") != today().isoformat():
@@ -518,8 +524,9 @@ def _current(s: dict):
 def _quiz_ctx(v: Verse, s: dict, mode: str) -> dict:
     cfg = svc.get_settings()
     sch = v.sched()
-    practice = svc.is_practice(v, today())
-    return {"tab": "today", "v": v, "mode": mode, "cfg": cfg, "practice": practice,
+    carry = bool(s.get("carry"))
+    practice = carry or svc.is_practice(v, today())
+    return {"tab": "today", "carry": carry, "v": v, "mode": mode, "cfg": cfg, "practice": practice,
             "open_until": schedule.window_end(sch, cfg),
             "stage_label": schedule.label(sch, cfg),
             "overdue": schedule.is_overdue(sch, today()),
@@ -549,9 +556,9 @@ def review():
     if v is None:
         return render_template("review_done.html", tab="today", s=s,
                                counts=svc.stage_counts(), practice_set=s.get("set") is not None,
-                               random=bool(s.get("random")))
+                               random=bool(s.get("random")), carry=bool(s.get("carry")))
     ctx = _quiz_ctx(v, s, "both")
-    plan = svc.review_plan(v, today(), ctx["cfg"])
+    plan = svc.review_plan(v, _clue_day(s), ctx["cfg"])
     ctx["plan"] = plan
     ref = _ref_result(s, v)
     if ref is not None:
@@ -562,13 +569,13 @@ def review():
     # Step 1: which verse is this? ?answer=type|choice switches style for this question.
     style = request.args.get("answer")
     if style not in ("type", "choice"):
-        style = svc.answer_style(v, today(), ctx["cfg"])
+        style = svc.answer_style(v, _clue_day(s), ctx["cfg"])
     if not svc.choices_allowed(v, ctx["cfg"]):
         style = "type"
     ctx["style"] = style
     ctx["choices_allowed"] = svc.choices_allowed(v, ctx["cfg"])
     if style == "choice":
-        ctx["options"] = svc.choice_options(v, today())
+        ctx["options"] = svc.choice_options(v, _clue_day(s))
     ctx["books"] = refs.BOOKS
     return render_template("review.html", **ctx)
 
@@ -601,6 +608,12 @@ def review_grade(vid: str):
     if v.sched() is None:
         return redirect(url_for("main.review"))
     s = _sitting()
+    # The page says which kind of quiz it was. If another one has started since
+    # (an old page, the back button), don't record this under the wrong rules.
+    carry = request.form.get("carry") == "1"
+    if carry != bool(s.get("carry")):
+        flash("That quiz had already ended, so that answer wasn't saved.", "error")
+        return redirect(url_for("main.index"))
     answer = request.form.get("answer") or None
     ref_grade = None
     if mode == "both":
@@ -609,8 +622,9 @@ def review_grade(vid: str):
         answer = ref.get("answer") or None
         ref_grade = ref["grade"] if _ref_result(s, v) else None
         s.pop("ref", None)
-    svc.record_review(v, result, mode, today(), answer=answer, ref_grade=ref_grade,
-                      random=bool(s.get("random")))
+    if not carry:       # practicing the verses you carry is never recorded
+        svc.record_review(v, result, mode, today(), answer=answer, ref_grade=ref_grade,
+                          random=bool(s.get("random")))
     s["done"] += 1
     s["results"][result] += 1
     s["skipped"] = [x for x in s["skipped"] if x != v.id]
@@ -622,7 +636,18 @@ def review_grade(vid: str):
 @bp.post("/practice")
 def practice():
     """Start a practice sitting for one verse (verse=<id>), a stage (stage=<name>),
-    or random verses you know that aren't due today (random=1)."""
+    random verses you know that aren't due today (random=1), or the verses you're
+    carrying today (carry=1), which never counts for or against a verse."""
+    if request.form.get("carry"):
+        import random as _random
+        ids = svc.carry_practice_ids(today())
+        if not ids:
+            flash("No verses to carry yet. Start one from your Backlog.", "error")
+            return redirect(url_for("main.index"))
+        clue_day = today() + timedelta(days=_random.randint(400, 4000))
+        session["sitting"] = _new_sitting(ids) | {"carry": True, "clue_day": clue_day.isoformat()}
+        session.modified = True
+        return redirect(url_for("main.review"))
     if request.form.get("random"):
         ids = svc.random_practice_ids(today())
         if not ids:
