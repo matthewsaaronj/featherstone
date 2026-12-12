@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% block title %}Make it yours · {{ v.display_ref }}{% endblock %}
+{% block header %}
+<header class="top">
+  <a class="back" href="{{ url_for('main.index') if back else url_for('main.verse', vid=v.id) }}">{{ icon('back', 20) }}{{ 'Today' if back else v.display_ref }}</a>
+  <p class="eyebrow">Make it yours</p>
+  <h1 class="title">{{ v.display_ref }}</h1>
+</header>
+{% endblock %}
+{% block content %}
+<main class="content">
+  <form method="post" class="stack remember" data-remember data-tags="{{ all_tags|tojson|forceescape }}">
+    <input type="hidden" name="back" value="{{ back }}">
+    <input type="hidden" name="sha" value="{{ v.text_sha or '' }}">
+    <input type="hidden" name="first" value="{{ span[0] if span else '' }}" data-first>
+    <input type="hidden" name="last" value="{{ span[1] if span else '' }}" data-last>
+    {% if v.text %}
+    <section class="group">
+      <div class="card scripture pick">{% for para in words %}<p>{% for i, w in para %}<span class="w" role="button" tabindex="0" data-w="{{ i }}">{{ w }}</span> {% endfor %}</p>{% endfor %}</div>
+      <div class="field">
+        <p class="label">Core phrase</p>
+        <p class="help" data-phrase aria-live="polite">Tap the first word, then the last word, in the text above.</p>
+        <button class="link-btn" type="button" data-clear hidden>Clear the phrase</button>
+      </div>
+    </section>
+    {% endif %}
+    <div class="field">
+      <label for="summary">Summary</label>
+      <textarea class="input describe" id="summary" name="summary" rows="3" maxlength="600" placeholder="What it teaches, in one sentence of your own">{{ v.summary or '' }}</textarea>
+    </div>
+    <div class="field">
+      <label for="new_tag">Tags</label>
+      <div class="tags" data-have>{% for t in v.tags %}<button class="tag" type="button" data-remove="{{ t.name }}" aria-label="Remove {{ t.name }}">{{ t.name }} ×</button><input type="hidden" name="tag" value="{{ t.name }}">{% endfor %}</div>
+      <input class="input" id="new_tag" name="new_tag" maxlength="60" placeholder="Saved by grace" autocomplete="off" autocapitalize="sentences" enterkeyhint="done" data-tag-input>
+      <div class="tags" data-suggest></div>
+      <p class="help">Tags connect verses. Use as many as you like.</p>
+    </div>
+    <button class="btn" type="submit">Save</button>
+  </form>
+</main>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/remember.js', v=asset_version) }}" defer></script>{% endblock %}

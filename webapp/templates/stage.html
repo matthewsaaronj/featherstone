@@ -22,11 +22,11 @@
   {% if items %}
   {% if items|length > 1 %}
   <div class="list-tools">
-    <input class="input search" type="search" data-search-box placeholder="Search {{ items|length }} verses" aria-label="Search verses by reference or words" autocomplete="off" autocorrect="off" enterkeyhint="search">
+    <input class="input search" type="search" data-search-box placeholder="Search {{ items|length }} verses" aria-label="Search verses by reference, words, summary or tag" autocomplete="off" autocorrect="off" enterkeyhint="search">
     <nav class="sortbar" aria-label="Sort">{% for key, label in sorts.items() %}<a href="{{ url_for('main.stage', stage=stage, sort=key) }}" class="{{ 'on' if key == sort }}" {% if key == sort %}aria-current="true"{% endif %}>{{ label }}</a>{% endfor %}</nav>
   </div>
   {% endif %}
-  <div class="list" data-swipe-list>{% for it in items %}<div class="swipe" data-swipe-row data-vid="{{ it.verse.id }}" data-name="{{ it.verse.display_ref }}" data-ref="{{ it.verse.display_ref|lower }}" data-text="{{ (it.verse.text or '')|lower }}" data-history="{{ 1 if it.verse.reviews else 0 }}" data-url="{{ url_for('main.verse_delete', vid=it.verse.id) }}"><button class="swipe-del" type="button" tabindex="-1">Delete</button>{{ verse_row(it, up_next=(it.verse.id == up_next_id)) }}</div>{% endfor %}</div>
+  <div class="list" data-swipe-list>{% for it in items %}<div class="swipe" data-swipe-row data-vid="{{ it.verse.id }}" data-name="{{ it.verse.display_ref }}" data-ref="{{ it.verse.display_ref|lower }}" data-text="{{ (it.verse.text or '')|lower }} {{ (it.verse.summary or '')|lower }} {{ it.verse.tags|map(attribute='name')|join(' ')|lower }}" data-history="{{ 1 if it.verse.reviews else 0 }}" data-url="{{ url_for('main.verse_delete', vid=it.verse.id) }}"><button class="swipe-del" type="button" tabindex="-1">Delete</button>{{ verse_row(it, up_next=(it.verse.id == up_next_id)) }}</div>{% endfor %}</div>
   <p class="row-sub" data-no-match hidden style="margin: 0 8px;">No verses here match that.</p>
   {% if stage != 'backlog' %}
   <form method="post" action="{{ url_for('main.practice') }}">
@@ -42,9 +42,15 @@
     <p>{% if stage == 'backlog' %}<a href="{{ url_for('main.add') }}">Add a verse</a> to queue it up.{% else %}Verses arrive here as they move through the program.{% endif %}</p>
   </div>
   {% endif %}
+  {% if tags %}
+  <section class="group">
+    <h2 class="eyebrow">Your tags</h2>
+    <div class="tags">{% for t, n in tags %}<a class="tag" href="{{ url_for('main.tag', tid=t.id) }}">{{ t.name }} <span class="tag-n">{{ n }}</span></a>{% endfor %}</div>
+  </section>
+  {% endif %}
   <div class="list">
     <a class="row" href="{{ url_for('main.coverage') }}">
-      <span class="row-main"><span class="row-title">Coverage</span><span class="row-sub">What you know, by book and topic</span></span>
+      <span class="row-main"><span class="row-title">Coverage</span><span class="row-sub">What you know, by book and tag</span></span>
       <span class="chev">{{ icon('chev', 16) }}</span>
     </a>
     <a class="row" href="{{ url_for('main.progress') }}">

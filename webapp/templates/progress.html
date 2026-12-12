@@ -44,7 +44,7 @@
       <div class="setting"><span class="row-main"><span class="name">Which verse is this?</span><span class="row-sub">Exact reference from the clue</span></span><span class="stat">{{ w.ref_pct if w.ref_pct is not none else '—' }}{{ '%' if w.ref_pct is not none }}</span></div>
       <div class="setting"><span class="row-main"><span class="name">Got it</span><span class="row-sub">{{ w.results.got }} got it · {{ w.results.shaky }} shaky · {{ w.results.missed }} missed, of {{ w.n }}</span></span><span class="stat">{{ w.got_pct }}%</span></div>
       <div class="setting"><span class="row-main"><span class="name">On time</span><span class="row-sub">{% if w.lost %}{{ w.lost }} review{{ 's' if w.lost != 1 }} lost to the window closing{% else %}No reviews lost{% endif %}</span></span><span class="stat">{{ w.on_time_pct if w.on_time_pct is not none else '—' }}{{ '%' if w.on_time_pct is not none }}</span></div>
-      <div class="setting"><span class="row-main"><span class="name">Principle round</span><span class="row-sub">{% if p.recall.asked %}{{ p.recall.answered }} of {{ p.recall.asked }} principles answered{% else %}No rounds yet{% endif %}</span></span><span class="stat">{{ p.recall.pct if p.recall.pct is not none else '—' }}{{ '%' if p.recall.pct is not none }}</span></div>
+      <div class="setting"><span class="row-main"><span class="name">Tag questions</span><span class="row-sub">{% if recall.asked %}Named a verse for {{ recall.answered }} of {{ recall.asked }}{% else %}None yet{% endif %}</span></span><span class="stat">{{ recall.pct if recall.pct is not none else '—' }}{{ '%' if recall.pct is not none }}</span></div>
     </div>
     {% else %}<p class="row-sub" style="margin: 0 8px;">No reviews in the last 30 days.</p>{% endif %}
   </section>

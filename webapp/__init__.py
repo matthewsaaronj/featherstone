@@ -18,7 +18,8 @@ def _add_missing_columns() -> None:
     wanted = {
         "reviews": {"made_up": "BOOLEAN NOT NULL DEFAULT 0", "random": "BOOLEAN NOT NULL DEFAULT 0",
                     "ref_grade": "VARCHAR(10)"},
-        "verses": {"pending_text": "TEXT", "text_checked_at": "DATETIME", "topics": "TEXT", "principles_at": "DATETIME"},
+        "verses": {"pending_text": "TEXT", "text_checked_at": "DATETIME", "summary": "TEXT",
+                   "core_phrase": "TEXT"},
     }
     insp = inspect(db.engine)
     for table, cols in wanted.items():
@@ -104,20 +105,6 @@ def create_app(test_config: dict | None = None) -> Flask:
         if d.year != date.today().year:
             fmt += ", %Y"
         return d.strftime(fmt)
-
-    _PROPER = {"God", "God's", "God’s", "Jesus", "Christ", "Christ's", "Christ’s", "Heavenly",
-               "Holy", "Satan", "Israel", "Zion", "Lord", "Lord's", "Lord’s", "Joseph", "Savior",
-               "Savior's", "Savior’s", "Father", "Father's", "Father’s", "Messiah", "Jehovah"}
-
-    @app.template_filter("as_clause")
-    def as_clause(statement: str) -> str:
-        """'The Holy Ghost sanctifies us.' -> 'the Holy Ghost sanctifies us?' to follow
-        'Which verses teach that'."""
-        st = (statement or "").strip().rstrip(".!?")
-        first = st.split(" ", 1)[0]
-        if first and first not in _PROPER and first != "I" and not (len(first) > 1 and first.isupper()):
-            st = first[0].lower() + st[1:]
-        return st + "?"
 
     @app.template_filter("nice_iso")
     def nice_iso(s: str | None) -> str:

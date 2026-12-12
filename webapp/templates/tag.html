@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% block title %}{{ t.name }} · Featherstone{% endblock %}
+{% block header %}
+<header class="top">
+  <a class="back" href="{{ url_for('main.coverage') }}">{{ icon('back', 20) }}Coverage</a>
+  <p class="eyebrow">Tag</p>
+  <div class="title-row">
+    <h1 class="title">{{ t.name }}</h1>
+    <p class="title-meta"><strong>{{ known|length + queued|length }}</strong> verse{{ 's' if known|length + queued|length != 1 }}</p>
+  </div>
+</header>
+{% endblock %}
+{% block content %}
+{% macro rows(verses) %}
+<div class="list">{% for v in verses %}
+  <a class="row" href="{{ url_for('main.verse', vid=v.id) }}">
+    <span class="row-main">
+      <span class="row-title">{{ v.display_ref }}</span>
+      <span class="row-sub">{{ v.summary or ('“' ~ v.phrase ~ '”' if v.phrase else 'No summary yet') }}</span>
+    </span>
+    <span class="chev">{{ icon('chev', 16) }}</span>
+  </a>
+{% endfor %}</div>
+{% endmacro %}
+<main class="content">
+  {% if known %}<section class="group"><h2 class="eyebrow">Verses you know</h2>{{ rows(known) }}</section>{% endif %}
+  {% if queued %}<section class="group"><h2 class="eyebrow">In Backlog</h2>{{ rows(queued) }}</section>{% endif %}
+  {% if ai_ready %}
+  <form method="post" action="{{ url_for('main.add') }}" onsubmit="var b=this.querySelector('button'); b.textContent='Finding a verse…'; setTimeout(function(){b.disabled=true;});">
+    <input type="hidden" name="topic" value="{{ t.name }}">
+    <button class="btn ghost" type="submit" name="action" value="suggest">{{ icon('spark', 20) }}Find another verse on this</button>
+  </form>
+  {% endif %}
+  <details class="edit card" style="padding: 4px 16px;">
+    <summary>Rename or remove this tag</summary>
+    <div class="stack" style="padding: 4px 0 16px;">
+      <form method="post" class="stack">
+        <div class="field">
+          <label for="name">Name</label>
+          <input class="input" id="name" name="name" value="{{ t.name }}" maxlength="60" autocomplete="off" required>
+          <p class="help">If you already have a tag with that name, the two are combined.</p>
+        </div>
+        <button class="btn small" type="submit">Rename</button>
+      </form>
+      <form method="post" action="{{ url_for('main.tag_delete', tid=t.id) }}" onsubmit="return confirm('Remove this tag from all its verses? The verses and your summaries stay.');">
+        <button class="btn danger small" type="submit">Remove tag</button>
+      </form>
+    </div>
+  </details>
+</main>
+{% endblock %}

@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% from "_icons.html" import icon %}
-{% from "_quiz.html" import quiz_header, stage_pill, scripture_text, grade_buttons with context %}
+{% from "_quiz.html" import quiz_header, stage_pill, grade_buttons with context %}
+{% from "_remember.html" import notes, marked_text %}
 {% block title %}Review · Featherstone{% endblock %}
 {% block app_class %}quiz{% endblock %}
 {% block header %}{{ quiz_header() }}{% endblock %}
@@ -27,7 +28,7 @@
 
   <article class="card quiz-card recite-card" data-recite data-start="{{ plan.support }}">
     {% if v.text %}
-    <div class="scripture" data-view="full" {% if plan.support != 'full' %}hidden{% endif %}>{{ scripture_text(v) }}</div>
+    <div class="scripture" data-view="full" {% if plan.support != 'full' %}hidden{% endif %}>{{ marked_text(v) }}</div>
     <div class="scripture letters" data-view="letters" {% if plan.support != 'letters' %}hidden{% endif %}>
       {% set paras = v.text.split('\n\n') %}{% for p in paras %}<p>{{ first_letters(p) }}</p>{% endfor %}
     </div>
@@ -49,6 +50,13 @@
     <p class="recite-note">No text saved for this verse yet.</p>
     {% endif %}
   </article>
+
+  {% if v.has_notes %}
+  <section class="group" data-notes {% if plan.support != 'full' %}hidden{% endif %}>
+    <h2 class="eyebrow">What I remember</h2>
+    <div class="card stack">{{ notes(v) }}</div>
+  </section>
+  {% endif %}
 
   <div class="quiz-grade">
     <p class="grade-q">How did saying the verse go?</p>
@@ -72,9 +80,12 @@
     var help = card.querySelector(".recite-help");
     var toggle = card.querySelector("[data-toggle-blanks]");
     var blanks = card.querySelector('[data-view="blanks"]');
+    // What you wrote shows with the full verse, not before: it can give words away.
+    var notes = document.querySelector("[data-notes]");
     if (toggle && blanks) {
       toggle.addEventListener("click", function () {
         var on = blanks.classList.toggle("revealed");
+        if (notes && on) notes.hidden = false;
         toggle.textContent = on ? "Hide missing words" : "Show missing words";
         toggle.setAttribute("aria-pressed", on ? "true" : "false");
       });
@@ -86,6 +97,7 @@
         b.hidden = true;
         if (view === "full") {
           card.querySelectorAll("[data-show]").forEach(function (x) { x.hidden = true; });
+          if (notes) notes.hidden = false;
           if (help) help.textContent = "";
         } else if (help) {
           help.textContent = "First letters of each word.";

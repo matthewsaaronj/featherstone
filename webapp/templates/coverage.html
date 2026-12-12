@@ -27,30 +27,11 @@
   </section>
 
   <section class="group">
-    <h2 class="eyebrow">By topic</h2>
-    {% if cov.covered %}
-    <div class="pills">{% for t in cov.covered %}<a class="pill accent" href="{{ url_for('main.topic', slug=t.slug) }}">{{ t.name }} {{ t.n }}</a>{% endfor %}</div>
-    {% else %}<p class="row-sub" style="margin: 0 8px;">No topics yet. Verses are linked to principles automatically within the hour{% if not ai_ready %} once an OpenAI key is set in Settings{% endif %}.</p>{% endif %}
+    <h2 class="eyebrow">By tag</h2>
+    {% if tags %}
+    <div class="tags">{% for t, n in tags %}<a class="tag" href="{{ url_for('main.tag', tid=t.id) }}">{{ t.name }} <span class="tag-n">{{ n }}</span></a>{% endfor %}</div>
+    <p class="row-sub" style="margin: 0 8px;">How many verses you know with each tag. Open one to see them side by side.</p>
+    {% else %}<p class="row-sub" style="margin: 0 8px;">No tags yet. Add them to a verse under What I remember.</p>{% endif %}
   </section>
-
-  {% if cov.gaps %}
-  <section class="group">
-    <h2 class="eyebrow">Not covered yet</h2>
-    <div class="pills">{% for t in cov.gaps %}<a class="pill warn" href="{{ url_for('main.topic', slug=t.slug) }}">{{ t.name }}{% if t.queued %} · {{ t.queued }} in Backlog{% endif %}</a>{% endfor %}</div>
-    <p class="row-sub" style="margin: 0 8px;">Open a topic to find a verse on it.</p>
-  </section>
-  {% endif %}
-
-  {% if single %}
-  <section class="group">
-    <h2 class="eyebrow">One witness so far</h2>
-    <div class="list">{% for pr, v in single %}
-      <a class="row" href="{{ url_for('main.principle', pid=pr.id) }}"><span class="row-main"><span class="principle-row">{{ pr.statement }}</span><span class="row-sub">Only {{ v.display_ref }}</span></span><span class="chev">{{ icon('chev', 16) }}</span></a>
-    {% endfor %}</div>
-    <p class="row-sub" style="margin: 0 8px;">Principles you know just one verse for. Open one to find a second witness.</p>
-  </section>
-  {% endif %}
-
-  {% if cov.untagged %}<p class="row-sub" style="margin: 0 8px;">{{ cov.untagged }} verse{{ 's aren’t' if cov.untagged != 1 else ' isn’t' }} linked to principles yet{% if ai_ready %}; that’s done automatically within the hour{% endif %}.</p>{% endif %}
 </main>
 {% endblock %}

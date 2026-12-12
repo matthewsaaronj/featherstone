@@ -234,7 +234,4 @@ def tick(now: Optional[datetime] = None) -> list[str]:
         dest = backup_db(on)
         log.append(f"backup: {dest or 'skipped'}")
     log += notify_due(now)
-    linked = 0 if svc.kv_get("principles_busy") else svc.link_unlinked()
-    if linked:
-        log.append(f"linked principles for {linked} verse{'s' if linked != 1 else ''}")
     return log

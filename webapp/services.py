@@ -14,10 +14,10 @@ from typing import Optional
 from flask import current_app
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
-from scripture import ai, choices, clues, hints, refs, schedule, texts, topics
+from scripture import ai, choices, clues, hints, refs, schedule, texts, works
 from scripture.settings import DEFAULTS, from_agent_config, merged
 
-from .models import KeyValue, Principle, Review, Verse, VersePrinciple, db
+from .models import KeyValue, Review, Verse, db
 
 STAGE_TITLES = {"backlog": "Backlog", "daily": "Daily", "weekly": "Weekly",
                 "monthly": "Monthly", "mastered": "Mastered"}
@@ -460,8 +460,8 @@ def stage_view(stage: str, on: date, sort: str = "order") -> list[Item]:
 
 def change_reference(v: Verse, reference: str) -> AddResult:
     """Widen or narrow a Backlog verse ("Alma 32:21" → "Alma 32:21–23"). It keeps
-    its ID, place in line and history; the text is fetched for the new verses and
-    its principles are linked again on the next scheduled run."""
+    its ID, place in line, history and what you wrote about it; the text is
+    fetched for the new verses."""
     if v.stage != "backlog":
         return AddResult(error="Only Backlog verses can be changed. Move it back to Backlog first.")
     r = refs.parse(reference)
@@ -480,14 +480,6 @@ def change_reference(v: Verse, reference: str) -> AddResult:
     v.verse_start, v.verse_end = r.start, r.end
     set_text(v, *fetched)
     v.pending_text, v.text_checked_at, v.hint_salt = None, None, (v.hint_salt or 0) + 1
-    # The old principles were for the old verses.
-    for l in list(v.links):
-        v.links.remove(l)
-    v.principles_at = None
-    _sync_topics(v)
-    db.session.flush()
-    db.session.expire_all()     # so the principles don't still hold the removed links
-    _drop_empty_principles()
     db.session.commit()
     return AddResult(verse=v)
 
@@ -591,11 +583,10 @@ def _seed(v: Verse, on: date, what: str) -> int:
 class ReviewPlan:
     """What a two-step review shows: the clue for "Which verse is this?", then
     the help on offer for "Now say the whole verse"."""
-    clue_kind: str          # full | sentence | phrase | principle
+    clue_kind: str          # full | sentence | phrase | core | summary
     clue: str
     support: str            # full | letters | blanks | none
     tokens: list            # words with blanks, for support == "blanks"
-    note: str = ""          # principle: what this verse adds
 
 
 def _other_words(v: Verse) -> dict[str, int]:
@@ -605,7 +596,21 @@ def _other_words(v: Verse) -> dict[str, int]:
     return clues.doc_freq(texts)
 
 
-PRINCIPLE_CLUE_PCT = 35   # Monthly/Mastered reviews that ask by principle, when fair
+# How often a review asks with your summary instead of the core phrase. The
+# phrase comes first, while you're learning the words; by Mastered you should
+# know the verse from what it teaches.
+SUMMARY_CLUE_PCT = {"daily": 0, "weekly": 35, "monthly": 75, "mastered": 100}
+
+
+def own_clue(v: Verse, on: date) -> Optional[tuple[str, str]]:
+    """The clue from what you wrote about the verse, or None to use a segment of
+    the text: ("summary", …) or ("core", …)."""
+    pct = SUMMARY_CLUE_PCT.get(v.stage, 0)
+    if v.summary and _seed(v, on, "own") % 100 < pct:
+        return "summary", v.summary
+    if v.phrase:
+        return "core", v.phrase
+    return None
 
 
 def review_plan(v: Verse, on: date, cfg: dict) -> ReviewPlan:
@@ -615,13 +620,8 @@ def review_plan(v: Verse, on: date, cfg: dict) -> ReviewPlan:
     clue = clues.clue(text, kind, _seed(v, on, "clue"), _other_words(v)) if text and kind != "full" else ""
     if kind != "full" and " ".join(clue.split()) == " ".join(text.split()):
         kind = "full"  # a short verse: the "sentence" is the whole thing
-    note = ""
-    if v.stage in ("monthly", "mastered") and kind != "full":
-        # Sometimes ask by principle: only fair when no other verse you know teaches it.
-        roll = _seed(v, on, "principle") % 100
-        link = unique_principle(v) if roll < PRINCIPLE_CLUE_PCT else None
-        if link is not None:
-            kind, clue, note = "principle", link.principle.statement, link.note or ""
+    if text and kind != "full":
+        kind, clue = own_clue(v, on) or (kind, clue)
     support = "none"
     if text and cfg["obfuscation"].get("enabled", True):
         support = clues.support_kind(v.stage, pos, _seed(v, on, "support"))
@@ -631,7 +631,7 @@ def review_plan(v: Verse, on: date, cfg: dict) -> ReviewPlan:
         ratio = max(ratio, 0.1)
         tokens = hints.tokenize(text, ratio, hints.seed_for(v.id, v.stage, pos, v.hint_salt),
                                 int(cfg["obfuscation"].get("min_word_len", 3)))
-    return ReviewPlan(kind if text else "full", clue or text, support, tokens, note)
+    return ReviewPlan(kind if text else "full", clue or text, support, tokens)
 
 
 ANSWER_STYLES = ("type", "choice", "mix")
@@ -689,13 +689,13 @@ NEEDS_WORK, NEEDS_WORK_WINDOW = 2, 4
 
 def shaky_count(v: Verse) -> int:
     """Shaky or Missed among the last few quiz reviews (since the last manual move).
-    Random practice and the principle round count here too: they're cold
-    checks, so a miss there is a good sign the verse needs carrying."""
+    Random practice counts here too: it's a cold check, so a miss there is a
+    good sign the verse needs carrying."""
     recent = []
     for r in v.reviews:  # newest first
         if r.mode == "manual":
             break
-        if (r.mode in QUIZ_MODES and (not r.practice or r.random)) or r.mode == "principle":
+        if (r.mode in QUIZ_MODES and (not r.practice or r.random)) or r.mode == "principle":   # an old round
             recent.append(r)
             if len(recent) == NEEDS_WORK_WINDOW:
                 break
@@ -768,372 +768,21 @@ def hint_tokens(v: Verse, cfg: dict):
     return hints.tokenize(v.text, ratio, seed, int(cfg["obfuscation"].get("min_word_len", 3)))
 
 
-# ---------------- topics ----------------
-# Each verse carries a few doctrine tags (scripture/topics.py). They feed the
-# coverage page and the weekly topic recall: "Name the verses you know on prayer."
-
-def _ref_order(v: Verse):
-    return (refs.BOOKS.index(v.book) if v.book in refs.BOOKS else 999,
-            v.chapter or 0, v.verse_start or 0)
-
-
-def topic_verses(slug: str, stages=None) -> list[Verse]:
-    """Verses tagged `slug` (active stages by default), in canon order."""
-    stages = stages or schedule.ACTIVE_STAGES
-    out = [v for v in Verse.query.filter(Verse.stage.in_(stages), Verse.topics.isnot(None)).all()
-           if slug in v.topic_list]
-    return sorted(out, key=_ref_order)
-
+# ---------------- coverage ----------------
 
 def coverage() -> dict:
-    """What you know (verses in Daily through Mastered) by standard work, book and topic."""
+    """What you know (verses in Daily through Mastered) by standard work and book."""
     active = Verse.query.filter(Verse.stage.in_(schedule.ACTIVE_STAGES)).all()
-    backlog = Verse.query.filter_by(stage="backlog").all()
-    works = {w: {"n": 0, "books": {}} for w in topics.WORKS}
+    by_work = {w: {"n": 0, "books": {}} for w in works.WORKS}
     for v in active:
-        w = topics.work_of(v.book)
+        w = works.work_of(v.book)
         if w:
-            works[w]["n"] += 1
-            works[w]["books"][v.book] = works[w]["books"].get(v.book, 0) + 1
-    for w in works.values():
+            by_work[w]["n"] += 1
+            by_work[w]["books"][v.book] = by_work[w]["books"].get(v.book, 0) + 1
+    for w in by_work.values():
         w["books"] = sorted(w["books"].items(), key=lambda kv: refs.BOOKS.index(kv[0]))
-    by_topic = []
-    for slug, name in topics.TOPICS:
-        by_topic.append({"slug": slug, "name": name,
-                         "n": sum(slug in v.topic_list for v in active),
-                         "queued": sum(slug in v.topic_list for v in backlog)})
-    by_topic.sort(key=lambda t: -t["n"])
-    return {"total": len(active), "works": works,
-            "most": max([w["n"] for w in works.values()] + [1]),
-            "covered": [t for t in by_topic if t["n"]],
-            "gaps": [t for t in by_topic if not t["n"]],
-            "untagged": sum(v.principles_at is None for v in active + backlog)}
-
-
-# ---------------- principles ----------------
-# A principle is a truth several verses can teach ("The Holy Ghost sanctifies
-# those who are baptized"). Each verse links to 1-3 of them, main teaching
-# first, with a note on what that verse adds. The AI builds and tidies the
-# list; the weekly round asks "Which verses teach that…?"
-
-def _topic_slug(name: str) -> Optional[str]:
-    found = topics.from_names(name or "", most=1)
-    return found[0] if found else None
-
-
-def _sync_topics(v: Verse) -> None:
-    """A verse's topics are its principles' topics."""
-    v.topics = topics.dump([l.principle.topic for l in v.links if l.principle and l.principle.topic])
-
-
-def link_verse(v: Verse) -> bool:
-    """Ask the AI which principles the verse teaches and link them (replacing
-    earlier AI links; links you made by hand stay). False if the AI failed."""
-    if not v.text or not ai.available(openai_key()):
-        return False
-    catalog = [(p.id, p.statement) for p in Principle.query.order_by(Principle.id).all()]
-    got = ai.link_principles(v.display_ref, v.text, catalog, [n for _, n in topics.TOPICS],
-                             api_key=openai_key())
-    if got is None:
-        return False
-    keep = [l for l in v.links if l.source != "ai"]
-    for l in list(v.links):
-        if l.source == "ai":
-            v.links.remove(l)
-    have = {l.principle_id for l in keep}
-    for rank, g in enumerate(got):
-        pr = db.session.get(Principle, g["id"]) if g["id"] is not None else None
-        if pr is None:
-            if not g["statement"]:
-                continue
-            pr = Principle(statement=g["statement"], topic=_topic_slug(g["topic"]))
-            db.session.add(pr)
-            db.session.flush()
-        if pr.id in have:
-            continue
-        have.add(pr.id)
-        v.links.append(VersePrinciple(principle=pr, note=g["note"], rank=rank, source="ai"))
-    v.principles_at = datetime.now()
-    _sync_topics(v)
-    _drop_empty_principles()
-    db.session.commit()
-    return True
-
-
-def _drop_empty_principles() -> None:
-    db.session.flush()
-    used = {pid for (pid,) in db.session.query(VersePrinciple.principle_id).distinct()}
-    for pr in Principle.query.all():
-        if pr.id not in used:
-            db.session.delete(pr)
-    db.session.flush()
-    db.session.expire_all()
-
-
-def link_unlinked(limit: int = 5) -> int:
-    """Link a few verses that haven't been linked yet (the scheduled job)."""
-    if not ai.available(openai_key()):
-        return 0
-    n = 0
-    for v in (Verse.query.filter(Verse.principles_at.is_(None), Verse.text.isnot(None))
-              .order_by(Verse.created_at).limit(limit).all()):
-        if not link_verse(v):
-            break
-        n += 1
-    return n
-
-
-BROAD = 5   # a principle with more verses than this is probably a topic
-
-
-def tidy_principles(only: Optional[list] = None) -> Optional[dict]:
-    """One AI pass over the list (or just `only`): merge duplicates, split topics,
-    reword. Then each principle still holding more than BROAD verses gets a
-    focused pass of its own to split it. Returns what changed, or None if the AI failed."""
-    prs = only if only is not None else Principle.query.order_by(Principle.id).all()
-    if not prs or not ai.available(openai_key()):
-        return None
-    catalog = [{"id": p.id, "statement": p.statement,
-                "verses": [l.verse.display_ref for l in p.links]} for p in prs]
-    ops = ai.tidy_principles(catalog, api_key=openai_key())
-    if ops is None:
-        return None
-    done = {"merged": 0, "split": 0, "reworded": 0}
-    by_id = {p.id: p for p in prs}
-    for m in ops.get("merge") or []:
-        keep = by_id.get(m.get("keep"))
-        if keep is None:
-            continue
-        for did in m.get("drop") or []:
-            drop = by_id.get(did)
-            if drop is None or drop is keep:
-                continue
-            have = {l.verse_id for l in keep.links}
-            for l in list(drop.links):
-                if l.verse_id in have:
-                    drop.links.remove(l)
-                else:
-                    l.principle = keep
-            by_id.pop(did, None)
-            db.session.flush()
-            db.session.delete(drop)
-            done["merged"] += 1
-        if m.get("statement"):
-            keep.statement = m["statement"].strip()
-    for sp in ops.get("split") or []:
-        old = by_id.get(sp.get("id"))
-        if old is None or not sp.get("into"):
-            continue
-        links = {l.verse.display_ref: l for l in old.links}
-        links.update({str(l.verse.reference): l for l in old.links})
-        for part in sp["into"]:
-            if not part.get("statement"):
-                continue
-            new = Principle(statement=part["statement"].strip(), topic=old.topic)
-            db.session.add(new)
-            for ref in part.get("passages") or []:
-                l = links.get(ref) or links.get(str(refs.parse(ref) or ""))
-                if l is not None and l.principle is old:
-                    l.principle = new
-        done["split"] += 1
-    for rw in ops.get("reword") or []:
-        pr = by_id.get(rw.get("id"))
-        if pr is not None and rw.get("statement"):
-            pr.statement = rw["statement"].strip()
-            done["reworded"] += 1
-    _drop_empty_principles()
-    for v in Verse.query.filter(Verse.principles_at.isnot(None)).all():
-        _sync_topics(v)
-    db.session.commit()
-    if only is None:
-        for pr in [p for p in Principle.query.all() if len(p.links) > BROAD]:
-            more = tidy_principles(only=[pr])
-            if more:
-                for k in done:
-                    done[k] += more[k]
-    return done
-
-
-KNOWN = schedule.ACTIVE_STAGES
-
-
-def principle_verses(pr: Principle, stages=None) -> list[tuple[Verse, VersePrinciple]]:
-    stages = stages or KNOWN
-    out = [(l.verse, l) for l in pr.links if l.verse and l.verse.stage in stages]
-    return sorted(out, key=lambda vl: _ref_order(vl[0]))
-
-
-def check_other_verse(pr: Principle, reference: str) -> dict:
-    """In a round you named a verse that isn't linked: ask the AI whether it
-    teaches the principle. If it's one of your verses and it does, link it."""
-    r = refs.parse(reference or "")
-    if r is None:
-        return {"ok": False, "message": "That doesn't look like a reference."}
-    mine = find_overlap(r)
-    text = mine.text if mine else (texts.fetch(str(r)) or (None,))[0]
-    if not text:
-        return {"ok": False, "message": f"Couldn't load {r.display} to check it."}
-    if mine and any(l.principle_id == pr.id for l in mine.links):
-        return {"ok": True, "teaches": True, "mine": True, "vid": mine.id,
-                "message": f"{mine.display_ref} is already one of the verses for this."}
-    verdict = ai.judge(pr.statement, r.display, text, api_key=openai_key())
-    if verdict is None:
-        return {"ok": False, "message": "Couldn't check just now. Try again in a moment."}
-    if not verdict["teaches"]:
-        return {"ok": True, "teaches": False,
-                "message": f"Not quite: {r.display} doesn't clearly teach this."}
-    if mine:
-        mine.links.append(VersePrinciple(principle=pr, note=verdict["note"],
-                                         rank=len(mine.links), source="check"))
-        _sync_topics(mine)
-        db.session.commit()
-        return {"ok": True, "teaches": True, "mine": True, "vid": mine.id,
-                "message": f"Yes. {mine.display_ref} teaches it too; it's now linked. {verdict['note']}"}
-    return {"ok": True, "teaches": True, "mine": False,
-            "message": f"Yes, {r.display} teaches it ({verdict['note']}), but it isn't one of your verses yet."}
-
-
-def match_answers(pr: Principle, answers: list[str]) -> dict:
-    """Grade typed references for "Which verses teach that…?". Each answer that
-    overlaps a verse you know for this principle is named; any other reference
-    goes to the AI check (and is linked if it's yours and it teaches it)."""
-    known = principle_verses(pr)
-    named, others, bad = set(), [], []
-    for raw in answers:
-        r = refs.parse(raw or "")
-        if r is None:
-            if (raw or "").strip():
-                bad.append(raw.strip())
-            continue
-        hit = [v for v, _ in known if refs.overlaps(r, v.ref)]
-        if hit:
-            named.update(v.id for v in hit)
-            continue
-        res = check_other_verse(pr, str(r)) if ai.available(openai_key()) else {
-            "ok": False, "message": f"{r.display} isn't one of the verses linked to this."}
-        others.append({"ref": r.display, **res})
-    return {"named": sorted(named), "others": others, "bad": bad}
-
-
-# ----- the weekly principle round -----
-ROUND_EVERY_DAYS = 7
-ROUND_SIZE = 5
-
-
-def _round_state() -> dict:
-    st = json.loads(kv_get("principle_round") or "{}")
-    st.setdefault("asked", {})
-    return st
-
-
-def _save_round_state(st: dict) -> None:
-    kv_set("principle_round", json.dumps(st))
-    db.session.commit()
-
-
-def round_candidates() -> list[Principle]:
-    """Principles with at least one verse past Daily (a real test of recall).
-    Daily verses that teach it still count when you name them."""
-    out = []
-    for pr in Principle.query.all():
-        if any(l.verse and l.verse.stage in ("weekly", "monthly", "mastered") for l in pr.links):
-            out.append(pr)
-    return out
-
-
-def weekly_round(on: date) -> Optional[list[Principle]]:
-    """This week's principles to recall, or None if done this week or none qualify.
-    Ones you missed last time come back first, then never-asked ones, then the
-    longest ago; one per verse where possible."""
-    import random as _random
-    st = _round_state()
-    if st.get("done") and (on - date.fromisoformat(st["done"])).days < ROUND_EVERY_DAYS:
-        return None
-    cur = st.get("current")
-    if cur:
-        prs = [p for p in (db.session.get(Principle, i) for i in cur) if p is not None]
-        if prs:
-            return prs
-    cands = round_candidates()
-    if not cands:
-        return None
-    rnd = _random.Random(on.toordinal())
-    rnd.shuffle(cands)
-    missed = st.get("missed", {})
-    # Missed last time, then never asked (""); among equals, principles several
-    # of your verses teach.
-    cands.sort(key=lambda p: (str(p.id) not in missed, st["asked"].get(str(p.id), ""),
-                              -min(len(principle_verses(p)), 3)))
-    picked, used = [], set()
-    for pr in cands:                       # spread across verses
-        vids = {l.verse_id for l in pr.links}
-        if vids & used:
-            continue
-        picked.append(pr)
-        used |= vids
-        if len(picked) == ROUND_SIZE:
-            break
-    for pr in cands:                       # top up if needed
-        if len(picked) == ROUND_SIZE:
-            break
-        if pr not in picked:
-            picked.append(pr)
-    st["current"] = [p.id for p in picked]
-    _save_round_state(st)
-    return picked
-
-
-def record_round(results: dict[int, dict[str, bool]], on: date) -> tuple[int, int]:
-    """results: {principle_id: {verse_id: named?}}. A principle is answered when
-    you name at least one verse that teaches it; the rest of the verses that
-    teach it are there to learn from, not counted against you. Each verse you
-    named is logged as a practice review ("principle"). A principle you miss
-    comes back next week. Returns (answered, asked)."""
-    st = _round_state()
-    missed = st.setdefault("missed", {})
-    answered = 0
-    for pid, verses in results.items():
-        st["asked"][str(pid)] = on.isoformat()
-        hit = False
-        for vid, ok in verses.items():
-            v = db.session.get(Verse, vid)
-            if not ok or v is None or not v.is_active:
-                continue
-            hit = True
-            db.session.add(Review(verse_id=v.id, stage=v.stage, position=v.done, mode="principle",
-                                  result="got", counted=False, practice=True,
-                                  answer=str(pid), reviewed_at=_stamp(on)))
-        answered += hit
-        if hit:
-            missed.pop(str(pid), None)
-        else:
-            missed[str(pid)] = on.isoformat()
-    st.setdefault("log", []).append({"d": on.isoformat(), "asked": len(results), "answered": answered})
-    st["log"] = st["log"][-60:]
-    if st.get("current") is None or set(st["current"]) <= {int(k) for k in results}:
-        st["done"], st["current"] = on.isoformat(), None   # this week's round is done
-    _save_round_state(st)
-    return answered, len(results)
-
-
-def single_witness() -> list[tuple[Principle, Verse]]:
-    """Principles you know only one verse for: room for a second witness."""
-    out = []
-    for pr in Principle.query.all():
-        known = principle_verses(pr)
-        if len(known) == 1:
-            out.append((pr, known[0][0]))
-    return sorted(out, key=lambda pv: pv[0].statement)
-
-
-def unique_principle(v: Verse) -> Optional[VersePrinciple]:
-    """The verse's main principle that no other verse you know teaches, if any:
-    only then is "Which verse teaches this?" a fair question with one answer."""
-    for l in v.links:
-        others = [x for x in l.principle.links if x.verse_id != v.id and x.verse and x.verse.stage in KNOWN]
-        if not others:
-            return l
-    return None
+    return {"total": len(active), "works": by_work,
+            "most": max([w["n"] for w in by_work.values()] + [1])}
 
 
 # ---------------- load forecast ----------------
@@ -1314,14 +963,8 @@ def progress_report(on: date) -> dict:
               and end - timedelta(days=7) < r.reviewed_at.date() <= end]
         weeks.append({"end": end, "n": len(rs), "got": _pct(sum(r.result == "got" for r in rs), len(rs))})
 
-    since = (on - timedelta(days=30)).isoformat()
-    log = [x for x in _round_state().get("log", []) if x["d"] > since]
-    recall = {"rounds": len(log), "answered": sum(x["answered"] for x in log),
-              "asked": sum(x["asked"] for x in log)}
-    recall["pct"] = _pct(recall["answered"], recall["asked"])
-
     weakest = sorted((v for v in active if shaky_count(v) >= NEEDS_WORK), key=lambda v: -shaky_count(v))[:5]
     return {"known": len(active), "past_daily": len([v for v in active if v.stage != "daily"]),
             "mastered": counts["mastered"], "series": series,
             "last30": window(30), "all": window(None), "by_stage": by_stage, "weeks": weeks,
-            "recall": recall, "weakest": [(v, shaky_count(v)) for v in weakest]}
+            "weakest": [(v, shaky_count(v)) for v in weakest]}

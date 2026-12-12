@@ -2,6 +2,7 @@
 {% from "_icons.html" import icon %}
 {% from "_rows.html" import verse_row with context %}
 {% from "_memorize.html" import memorize_row with context %}
+{% from "_remember.html" import write_row %}
 {% block title %}Today · Featherstone{% endblock %}
 {% block header %}
 <header class="top">
@@ -20,21 +21,6 @@
 {% endblock %}
 {% block content %}
 <main class="content">
-  {% if round %}
-  <section class="group">
-    <h2 class="eyebrow">First · principle round this week</h2>
-    <div class="list">
-      <a class="row" href="{{ url_for('main.principle_round') }}">
-        <span class="row-main">
-          <span class="row-title">{{ round|length }} principle{{ 's' if round|length != 1 }}</span>
-          <span class="row-sub">Before your verses: name the verses that teach each one</span>
-        </span>
-        <span class="chev">{{ icon('chev', 16) }}</span>
-      </a>
-    </div>
-  </section>
-  {% endif %}
-
   {% if memorize %}{{ memorize_row(memorize, also_carry) }}{% endif %}
 
   {% if overdue %}
@@ -65,6 +51,7 @@
     <p>{% if counts['backlog'] %}{{ counts['backlog'] }} in your Backlog.{% else %}Your Backlog is empty — add a verse to keep the rotation going.{% endif %}</p>
   </div>
   {% endif %}
+  {{ write_row(to_write) }}
   <form method="post" action="{{ url_for('main.practice') }}" class="random-practice">
     <input type="hidden" name="random" value="1">
     <button class="btn ghost" type="submit">Practice 5 random verses</button>

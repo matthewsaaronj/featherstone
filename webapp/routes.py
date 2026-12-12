@@ -8,11 +8,12 @@ from typing import Optional
 from flask import (Blueprint, abort, current_app, flash, redirect, render_template,
                    request, session, url_for)
 
-from scripture import ai, clues, refs, schedule, texts, topics
+from scripture import ai, clues, phrase, refs, schedule, texts
 
 from . import automation
 from . import services as svc
-from .models import Principle, PushSubscription, Verse, VersePrinciple, db
+from . import tags
+from .models import PushSubscription, Tag, Verse, db
 
 bp = Blueprint("main", __name__)
 
@@ -35,120 +36,78 @@ THEMES = ("system", "light", "dark")
 def _globals():
     theme = svc.get_settings().get("appearance", {}).get("theme", "system")
     return {"today": today(), "STAGE_TITLES": svc.STAGE_TITLES, "first_letters": svc.first_letters,
-            "clue_display": clues.display, "topic_name": topics.name,
+            "clue_display": clues.display,
             "theme": theme if theme in THEMES else "system"}
 
 
 @bp.get("/")
 def index():
     view = svc.today_view(today())
-    prs = svc.weekly_round(today())
-    return render_template("today.html", tab="today", round=prs, **view)
+    return render_template("today.html", tab="today", to_write=tags.to_write(today()), **view)
 
 
 @bp.get("/progress")
 def progress():
-    return render_template("progress.html", tab="verses", p=svc.progress_report(today()))
+    return render_template("progress.html", tab="verses", p=svc.progress_report(today()),
+                           recall=tags.recall(today()))
 
 
 @bp.get("/coverage")
 def coverage():
     return render_template("coverage.html", tab="verses", cov=svc.coverage(),
-                           single=svc.single_witness(), ai_ready=ai.available(svc.openai_key()))
+                           tags=[(t, len(tags.verses_of(t))) for t in tags.all_tags()])
 
 
-@bp.get("/topics/<slug>")
-def topic(slug: str):
-    if slug not in topics.NAMES:
-        abort(404)
-    prs = [(pr, svc.principle_verses(pr), svc.principle_verses(pr, ["backlog"]))
-           for pr in Principle.query.filter_by(topic=slug).order_by(Principle.statement).all()]
-    return render_template("topic.html", tab="verses", slug=slug, prs=prs,
-                           ai_ready=ai.available(svc.openai_key()))
-
-
-@bp.route("/principles/<int:pid>", methods=["GET", "POST"])
-def principle(pid: int):
-    pr = db.session.get(Principle, pid) or abort(404)
+@bp.route("/tags/<int:tid>", methods=["GET", "POST"])
+def tag(tid: int):
+    """Every verse you gave this tag, with what you wrote. POST renames it."""
+    t = db.session.get(Tag, tid) or abort(404)
     if request.method == "POST":
-        st = (request.form.get("statement") or "").strip()
-        if st:
-            pr.statement = st
-        if request.form.get("topic") in topics.NAMES:
-            pr.topic = request.form["topic"]
-            for l in pr.links:
-                svc._sync_topics(l.verse)
-        db.session.commit()
-        flash("Principle saved.")
-        return redirect(url_for("main.principle", pid=pr.id))
-    return render_template("principle.html", tab="verses", pr=pr, known=svc.principle_verses(pr),
-                           queued=svc.principle_verses(pr, ["backlog"]), all_topics=topics.TOPICS,
+        t = tags.rename(t, request.form.get("name", ""))
+        flash("Tag renamed.")
+        return redirect(url_for("main.tag", tid=t.id))
+    return render_template("tag.html", tab="verses", t=t, known=tags.verses_of(t),
+                           queued=tags.verses_of(t, ("backlog",)),
                            ai_ready=ai.available(svc.openai_key()))
 
 
-@bp.post("/principles/<int:pid>/check")
-def principle_check(pid: int):
-    """"I said another verse": does it teach this principle too? (JSON)"""
-    pr = db.session.get(Principle, pid) or abort(404)
-    if not ai.available(svc.openai_key()):
-        return {"ok": False, "message": "Needs an OpenAI key in Settings."}
-    return svc.check_other_verse(pr, request.form.get("reference", ""))
+@bp.post("/tags/<int:tid>/delete")
+def tag_delete(tid: int):
+    t = db.session.get(Tag, tid) or abort(404)
+    name = t.name
+    db.session.delete(t)
+    db.session.commit()
+    flash(f"Removed the tag “{name}”. Its verses are unchanged.")
+    return redirect(url_for("main.coverage"))
 
 
-@bp.post("/principles/<int:pid>/answer")
-def principle_answer(pid: int):
-    """Grade the references typed for one round question (JSON)."""
-    pr = db.session.get(Principle, pid) or abort(404)
-    return svc.match_answers(pr, request.form.getlist("ref"))
-
-
-@bp.route("/round", methods=["GET", "POST"])
-def principle_round():
+@bp.route("/verse/<vid>/remember", methods=["GET", "POST"])
+def remember(vid: str):
+    """Write your summary, pick the core phrase, add tags."""
+    v = db.session.get(Verse, vid) or abort(404)
+    back = request.values.get("back") if request.values.get("back") in ("today", "review") else ""
     if request.method == "POST":
-        # Grade exactly the questions that were on the page, even if this week's
-        # pick changed since it loaded.
-        prs = [p for p in (db.session.get(Principle, _as_int(i)) for i in request.form.getlist("pid"))
-               if p is not None]
-        if not prs:
-            flash("That round's principles have changed. Here's the round again.", "error")
-            return redirect(url_for("main.principle_round"))
-        results: dict[int, dict[str, bool]] = {}
-        for pr in prs:
-            res = results.setdefault(pr.id, {})
-            for v, _ in svc.principle_verses(pr):
-                res[v.id] = request.form.get(f"n_{pr.id}_{v.id}") == "on"
-            for vid in request.form.getlist(f"x_{pr.id}"):
-                res[vid] = True          # named another verse, and the AI agreed
-        answered, asked = svc.record_round(results, today())
-        msg = f"Principle round: {answered} of {asked} answered."
-        if answered < asked:
-            msg += " The ones you missed come back next week."
-        flash(msg)
-        if request.form.get("then") == "review":
-            return redirect(url_for("main.review", start=1))
-        return redirect(url_for("main.index"))
-    prs = svc.weekly_round(today())
-    if not prs:
-        flash("The principle round is done for this week.")
-        return redirect(url_for("main.index"))
-    items = []
-    for pr in prs:
-        known = svc.principle_verses(pr)
-        books: dict[str, int] = {}
-        for v, _ in known:
-            books[v.book] = books.get(v.book, 0) + 1
-        items.append({"pr": pr, "known": known, "books": list(books.items())})
-    return render_template("round.html", tab="today", items=items,
-                           then=request.args.get("then") == "review",
-                           ai_ready=ai.available(svc.openai_key()))
-
-
-@bp.post("/round-later")
-def round_later():
-    """Skip the principle round for today and go to the verses. It stays open
-    for the rest of the week."""
-    session["round_later"] = today().isoformat()
-    return redirect(url_for("main.review", start=1))
+        first, last = _as_int(request.form.get("first")), _as_int(request.form.get("last"))
+        span = (first, last) if 0 <= first <= last else (None, None)
+        moved = span[0] is not None and request.form.get("sha") != (v.text_sha or "")
+        if moved:            # the words it counted aren't the words there now
+            span = v.phrase_span or (None, None)
+        tags.save_notes(v, request.form.get("summary", ""), *span,
+                        request.form.getlist("tag") + [request.form.get("new_tag", "")])
+        if moved:
+            flash("Saved, but the verse's text changed while you were writing. Pick the core phrase again.", "error")
+        else:
+            flash(f"Saved what you wrote about {v.display_ref}.")
+        if back:
+            return redirect(url_for("main.index"))
+        return redirect(url_for("main.verse", vid=v.id) + "#remember")
+    words, n = [], 0
+    for para in (v.text or "").split("\n\n"):
+        toks = [para[a:b] for a, b in phrase.tokens(para)]
+        words.append([(n + i, w) for i, w in enumerate(toks)])
+        n += len(toks)
+    return render_template("remember.html", tab="today" if back else "verses", v=v, back=back,
+                           words=words, span=v.phrase_span, all_tags=tags.names())
 
 
 @bp.get("/stage/<stage>")
@@ -165,7 +124,8 @@ def stage(stage: str):
     return render_template("stage.html", tab="verses", stage=stage, items=items, sort=sort,
                            sorts={**svc.SORTS, "order": "Queue" if stage == "backlog" else "Due"},
                            up_next_id=up.id if up else None,
-                           counts=svc.stage_counts(), n_due=svc.today_view(today())["n_due"])
+                           counts=svc.stage_counts(), n_due=svc.today_view(today())["n_due"],
+                           tags=[(t, len(t.verses)) for t in tags.all_tags()])
 
 
 @bp.get("/verses")
@@ -229,30 +189,6 @@ def verse_memorize(vid: str):
     return redirect(url_for("main.index"))
 
 
-@bp.post("/verse/<vid>/principles")
-def verse_principles(vid: str):
-    """Re-link with AI, or save your edits to the notes (and remove links)."""
-    v = db.session.get(Verse, vid) or abort(404)
-    if request.form.get("action") == "relink":
-        if svc.link_verse(v):
-            flash("Principles updated.")
-        else:
-            flash("Couldn't reach the AI just now. Try again in a moment.", "error")
-    else:
-        for l in list(v.links):
-            if request.form.get(f"remove_{l.id}") == "on":
-                v.links.remove(l)
-                continue
-            note = (request.form.get(f"note_{l.id}") or "").strip()
-            if note != (l.note or ""):
-                l.note, l.source = note, "user"
-        svc._sync_topics(v)
-        svc._drop_empty_principles()
-        db.session.commit()
-        flash("Saved.")
-    return redirect(url_for("main.verse", vid=v.id) + "#principles")
-
-
 @bp.post("/verse/<vid>/up-next")
 def verse_up_next(vid: str):
     v = db.session.get(Verse, vid) or abort(404)
@@ -307,7 +243,7 @@ def verse_reference(vid: str):
     if res.error:
         flash(res.error, "error")
     elif v.display_ref != before:
-        flash(f"Changed {before} to {v.display_ref}. Its principles will be linked again shortly.")
+        flash(f"Changed {before} to {v.display_ref}.")
     return redirect(url_for("main.verse", vid=v.id))
 
 
@@ -546,9 +482,9 @@ def _ref_result(s: dict, v: Verse) -> Optional[dict]:
 @bp.get("/review")
 def review():
     if request.args.get("start"):
-        # This week's principle round comes first, before the verses can prime it.
-        if session.get("round_later") != today().isoformat() and svc.weekly_round(today()):
-            return redirect(url_for("main.principle_round", then="review"))
+        # One question from your tags comes first, before the verses can prime it.
+        if tags.question(today()) and svc.review_queue(today()):
+            return redirect(url_for("main.review_tag"))
         session.pop("sitting", None)
     s = _sitting()
     v, remaining = _current(s)
@@ -556,7 +492,8 @@ def review():
     if v is None:
         return render_template("review_done.html", tab="today", s=s,
                                counts=svc.stage_counts(), practice_set=s.get("set") is not None,
-                               random=bool(s.get("random")), carry=bool(s.get("carry")))
+                               random=bool(s.get("random")), carry=bool(s.get("carry")),
+                               to_write=tags.to_write(today()) if s.get("set") is None else None)
     ctx = _quiz_ctx(v, s, "both")
     plan = svc.review_plan(v, _clue_day(s), ctx["cfg"])
     ctx["plan"] = plan
@@ -578,6 +515,55 @@ def review():
         ctx["options"] = svc.choice_options(v, _clue_day(s))
     ctx["books"] = refs.BOOKS
     return render_template("review.html", **ctx)
+
+
+@bp.route("/review/tag", methods=["GET", "POST"])
+def review_tag():
+    """The tag question that opens the daily review: name a verse you gave it."""
+    if request.method == "POST":
+        t = db.session.get(Tag, _as_int(request.form.get("tag")))
+        if t is None:
+            return redirect(url_for("main.review", start=1))
+        gave_up = request.form.get("gave_up") == "1"
+        res = tags.grade(t, "" if gave_up else request.form.get("answer", ""))
+        if not gave_up and not any(res.values()):
+            return redirect(url_for("main.review_tag"))        # nothing typed
+        tags.record(t, bool(res["named"]), today())
+        session["tag_answer"] = {"day": today().isoformat(), "tag": t.id, **res}
+        return redirect(url_for("main.review_tag", answer=1))
+    res = session.get("tag_answer") or {}
+    t = None
+    if request.args.get("answer") and res.get("day") == today().isoformat():
+        t = db.session.get(Tag, res["tag"])
+    if t is None:
+        res, t = None, tags.question(today())
+    if t is None:
+        return redirect(url_for("main.review", start=1))
+    extra = [v for v in (db.session.get(Verse, i) for i in (res or {}).get("extra", [])) if v]
+    return render_template("review_tag.html", tab="today", t=t, res=res, extra=extra,
+                           known=tags.verses_of(t), due=[v.id for v in svc.review_queue(today())])
+
+
+@bp.post("/review/tag/add")
+def review_tag_add():
+    """A verse you named that didn't have the tag: add it, or leave it off."""
+    res = session.get("tag_answer") or {}
+    t, vid = db.session.get(Tag, res.get("tag") or -1), request.form.get("vid")
+    v = db.session.get(Verse, vid) if t and vid in res.get("extra", []) else None
+    if v is None:
+        return redirect(url_for("main.review", start=1))
+    res["extra"] = [x for x in res["extra"] if x != vid]
+    if request.form.get("add") == "1":
+        tags.add_named(t, v)
+        res["named"].append(vid)
+    session["tag_answer"] = res
+    return redirect(url_for("main.review_tag", answer=1))
+
+
+@bp.post("/review/tag/skip")
+def review_tag_skip():
+    tags.skip(today())
+    return redirect(url_for("main.review", start=1))
 
 
 @bp.post("/review/<vid>/check")

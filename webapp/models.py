@@ -5,7 +5,7 @@ from typing import Optional
 
 from flask_sqlalchemy import SQLAlchemy
 
-from scripture import refs, schedule
+from scripture import phrase, refs, schedule
 
 db = SQLAlchemy()
 
@@ -41,11 +41,9 @@ class Verse(db.Model):
     retry_date = db.Column(db.Date)             # practice retry after a missed quiz
     hint_salt = db.Column(db.Integer, nullable=False, default=0)
 
-    # Doctrine topics, comma-separated slugs (scripture/topics.py). None means
-    # never tagged, so the scheduled job tags it; "" means tagged with none.
-    topics = db.Column(db.Text)
-    # When the AI last linked this verse to principles (None = not yet).
-    principles_at = db.Column(db.DateTime)
+    # What you wrote about it (webapp/tags.py).
+    summary = db.Column(db.Text)                # what it teaches, in your words
+    core_phrase = db.Column(db.Text)            # the exact words you picked
 
     backlog_pos = db.Column(db.Integer)
     origin = db.Column(db.String(20), default="manual")   # manual | ai | import
@@ -53,8 +51,7 @@ class Verse(db.Model):
 
     reviews = db.relationship("Review", back_populates="verse", cascade="all, delete-orphan",
                               order_by="Review.reviewed_at.desc()")
-    links = db.relationship("VersePrinciple", back_populates="verse", cascade="all, delete-orphan",
-                            order_by="VersePrinciple.rank")
+    tags = db.relationship("Tag", secondary="verse_tags", back_populates="verses", order_by="Tag.name")
 
     # ----- helpers -----
     @property
@@ -67,9 +64,27 @@ class Verse(db.Model):
         return r.display if r else self.reference
 
     @property
-    def topic_list(self) -> list[str]:
-        from scripture import topics
-        return topics.parse(self.topics)
+    def phrase_span(self) -> Optional[tuple[int, int]]:
+        """First and last word of the core phrase, or None if there isn't one
+        (or the verse's text changed and no longer has those words)."""
+        return phrase.find(self.text, self.core_phrase)
+
+    @property
+    def phrase(self) -> str:
+        span = self.phrase_span
+        return phrase.trimmed(phrase.cut(self.text, *span)) if span else ""
+
+    @property
+    def marked(self) -> list:
+        return phrase.marked(self.text or "", self.phrase_span)
+
+    @property
+    def has_notes(self) -> bool:
+        return bool(self.summary or self.core_phrase or self.tags)
+
+    @property
+    def notes_done(self) -> bool:
+        return bool(self.summary and self.phrase_span and self.tags)
 
     @property
     def is_active(self) -> bool:
@@ -107,33 +122,21 @@ class Review(db.Model):
     verse = db.relationship("Verse", back_populates="reviews")
 
 
-class Principle(db.Model):
-    """A truth several verses can teach, at the level a teacher would ask
-    "Where do the scriptures teach that…?", e.g. "The Holy Ghost sanctifies
-    those who are baptized." Not a topic ("Holy Ghost"), not one verse reworded."""
-    __tablename__ = "principles"
+verse_tags = db.Table(
+    "verse_tags",
+    db.Column("verse_id", db.String(36), db.ForeignKey("verses.id"), primary_key=True),
+    db.Column("tag_id", db.Integer, db.ForeignKey("tags.id"), primary_key=True, index=True))
+
+
+class Tag(db.Model):
+    """Your own label for a connection between verses: "Saved by grace"."""
+    __tablename__ = "tags"
 
     id = db.Column(db.Integer, primary_key=True)
-    statement = db.Column(db.Text, nullable=False)
-    topic = db.Column(db.String(40))             # a slug from scripture/topics.py
+    name = db.Column(db.String(60), nullable=False, unique=True)
     created_at = db.Column(db.DateTime, default=datetime.now)
 
-    links = db.relationship("VersePrinciple", back_populates="principle", cascade="all, delete-orphan")
-
-
-class VersePrinciple(db.Model):
-    """A verse teaches a principle; `note` says what this verse adds."""
-    __tablename__ = "verse_principles"
-
-    id = db.Column(db.Integer, primary_key=True)
-    verse_id = db.Column(db.String(36), db.ForeignKey("verses.id"), nullable=False, index=True)
-    principle_id = db.Column(db.Integer, db.ForeignKey("principles.id"), nullable=False, index=True)
-    note = db.Column(db.Text)
-    rank = db.Column(db.Integer, nullable=False, default=0)    # 0 = the verse's main teaching
-    source = db.Column(db.String(10), default="ai")            # ai | user | check
-
-    verse = db.relationship("Verse", back_populates="links")
-    principle = db.relationship("Principle", back_populates="links")
+    verses = db.relationship("Verse", secondary=verse_tags, back_populates="tags")
 
 
 class PushSubscription(db.Model):

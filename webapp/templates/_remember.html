@@ -1,0 +1,32 @@
+{% from "_icons.html" import icon %}
+{# What you wrote about a verse: summary, core phrase, tags. #}
+{% macro notes(v) %}
+{% if v.summary %}<p class="mine">{{ v.summary }}</p>{% endif %}
+{% if v.phrase %}<div><p class="mine-label">Core phrase</p><p class="mine">“{{ v.phrase }}”</p></div>{% endif %}
+{% if v.tags %}<div class="tags">{% for t in v.tags %}<a class="tag" href="{{ url_for('main.tag', tid=t.id) }}">{{ t.name }}</a>{% endfor %}</div>{% endif %}
+{% endmacro %}
+
+{# The verse with its core phrase highlighted. #}
+{% macro marked_text(v) %}
+{% set paras = v.marked %}
+{% set n = (v.verse_end - v.verse_start + 1) if v.verse_end else 0 %}
+{% for para in paras %}<p>{% if n == paras|length and n > 1 %}<sup>{{ v.verse_start + loop.index0 }}</sup>{% endif %}{% for piece, on in para %}{% if on %}<mark>{{ piece }}</mark>{% else %}{{ piece }}{% endif %}{% endfor %}</p>{% endfor %}
+{% endmacro %}
+
+{# The row that asks for them, on Today and at the end of a review. #}
+{% macro write_row(w) %}
+{% if w %}
+<section class="group">
+  <h2 class="eyebrow">Make it yours</h2>
+  <div class="list">
+    <a class="row" href="{{ url_for('main.remember', vid=w.verse.id, back='today') }}">
+      <span class="row-main">
+        <span class="row-title">{% if w.verse.has_notes %}Finish {{ w.verse.display_ref }}{% else %}What does {{ w.verse.display_ref }} teach?{% endif %}</span>
+        <span class="row-sub">Add your summary, core phrase and tags · {{ w.done }} of {{ w.total }} done</span>
+      </span>
+      <span class="chev">{{ icon('chev', 16) }}</span>
+    </a>
+  </div>
+</section>
+{% endif %}
+{% endmacro %}

@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_remember.html" import write_row %}
 {% block title %}Done · Featherstone{% endblock %}
 {% block content %}
 <main class="content done">
@@ -21,6 +22,7 @@
   {% if carry %}<p class="done-note">Just practice: nothing here changed your verses or your daily review.</p>
   <form method="post" action="{{ url_for('main.practice') }}"><input type="hidden" name="carry" value="1"><button class="btn secondary" type="submit">Practice again</button></form>{% endif %}
   {% if random %}<form method="post" action="{{ url_for('main.practice') }}"><input type="hidden" name="random" value="1"><button class="btn secondary" type="submit">5 more</button></form>{% endif %}
+  {% if s.done %}{{ write_row(to_write) }}{% endif %}
   <a class="btn" href="{{ url_for('main.index') }}">Back to Today</a>
 </main>
 {% endblock %}

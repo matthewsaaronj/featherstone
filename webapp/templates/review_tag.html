@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% block title %}Review · Featherstone{% endblock %}
+{% block app_class %}quiz{% endblock %}
+{% block header %}
+<header class="quiz-head">
+  <a class="icon-btn" href="{{ url_for('main.index') }}" aria-label="End review">{{ icon('close', 22) }}</a>
+  <div class="progress" aria-hidden="true"><span style="width: 0%"></span></div>
+  <span class="progress-num">First</span>
+</header>
+{% endblock %}
+{% block tabbar %}{% endblock %}
+{% block content %}
+<main class="content quiz-body">
+  {% if res and res.named %}<div class="verdict ok" role="status">{{ icon('check', 20) }}<span>Yes</span></div>
+  {% elif res %}<div class="verdict neutral" role="status"><span>Not this time. You’ll see this tag again soon.</span></div>{% endif %}
+  <div class="quiz-top">
+    <span class="eyebrow">One from your tags</span>
+    <span class="pill">{{ known|length }} verse{{ 's' if known|length != 1 }}</span>
+  </div>
+  <article class="card scripture quiz-card clue-card">
+    <p class="clue-label">Name a verse you tagged</p>
+    <p class="clue-text">{{ t.name }}</p>
+  </article>
+
+  {% if not res %}
+  <form method="post" class="stack quiz-form">
+    <input type="hidden" name="tag" value="{{ t.id }}">
+    <div class="field">
+      <label for="answer">Reference</label>
+      <input class="input answer" id="answer" name="answer" autocomplete="off" autocapitalize="words" autocorrect="off" spellcheck="false" placeholder="Alma 34:14" enterkeyhint="go" autofocus>
+      <p class="help">One is enough. If you know more, separate them with commas.</p>
+    </div>
+    <div class="quiz-actions">
+      <button class="btn" type="submit">Check</button>
+      <button class="btn ghost" type="submit" name="gave_up" value="1" formnovalidate>I can’t think of one</button>
+    </div>
+  </form>
+  <form method="post" action="{{ url_for('main.review_tag_skip') }}" class="skip">
+    <button class="btn ghost small" type="submit">Skip to my verses</button>
+  </form>
+  {% else %}
+  {% for v in extra %}
+  <form method="post" action="{{ url_for('main.review_tag_add') }}" class="card stack" style="gap: 10px;">
+    <input type="hidden" name="vid" value="{{ v.id }}">
+    <p class="row-sub" style="margin: 0;">You named <strong>{{ v.display_ref }}</strong>, which isn’t tagged “{{ t.name }}”. Does it belong?</p>
+    <div class="actions">
+      <button class="btn secondary small" type="submit" name="add" value="1">Add the tag</button>
+      <button class="btn ghost small" type="submit" name="add" value="0">No</button>
+    </div>
+  </form>
+  {% endfor %}
+  {% if res.bad %}<p class="row-sub" style="margin: 0 8px;">{{ res.bad|join(', ') }} {{ 'isn’t' if res.bad|length == 1 else 'aren’t' }} among your verses.</p>{% endif %}
+  <div class="list">{% for v in known %}
+    <div class="row">
+      <span class="row-main">
+        <span class="row-title">{{ v.display_ref }}{% if v.id in res.named %} <span class="named">{{ icon('check', 16) }}</span>{% endif %}</span>
+        {# A summary here would give away its own clue a minute later. #}
+        <span class="row-sub">{{ 'Coming up in today’s review' if v.id in due else v.summary or ('“' ~ v.phrase ~ '”' if v.phrase else 'No summary yet') }}</span>
+      </span>
+    </div>
+  {% endfor %}</div>
+  <a class="btn" href="{{ url_for('main.review', start=1) }}">On to my {{ due|length }} verse{{ 's' if due|length != 1 }}</a>
+  {% endif %}
+</main>
+{% endblock %}
