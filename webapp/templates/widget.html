@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% block title %}Widget · Featherstone{% endblock %}
+{% block header %}
+<header class="top">
+  <a class="back" href="{{ url_for('main.settings') }}">{{ icon('back', 20) }}Settings</a>
+  <h1 class="title">Verse widget</h1>
+</header>
+{% endblock %}
+{% block content %}
+<main class="content">
+  <form method="post" class="group" data-widget>
+    <div class="widget-preview" aria-live="polite"><strong data-ref>{{ now.reference or 'No verse yet' }}</strong><p data-body>{{ now.body or 'Start one from your Backlog.' }}</p></div>
+    <div class="list">
+      {% for name, label, choices in [('show', 'Show', shows), ('verses', 'Which verse', verses)] %}
+      <div class="setting" style="flex-direction: column; align-items: stretch; gap: 8px;">
+        <label class="name" for="{{ name }}">{{ label }}</label>
+        <select class="input" id="{{ name }}" name="{{ name }}">{% for val, lab in choices.items() %}<option value="{{ val }}" {% if opts[name] == val %}selected{% endif %}>{{ lab }}</option>{% endfor %}</select>
+      </div>
+      {% endfor %}
+    </div>
+    <p class="row-sub" style="margin: 0 8px;" data-saved role="status">A verse without a core phrase or summary shows first letters. Verses you’re carrying change every 3 hours.</p>
+    <noscript><button class="btn" type="submit">Save</button></noscript>
+  </form>
+
+  <h2 class="eyebrow" style="margin: 0 8px;">Add it to your iPhone</h2>
+  <div class="card">
+    <ol class="widget-steps">
+      <li>Install <strong>Scriptable</strong> from the App Store. It’s free.</li>
+      <li>Copy the script with the button below.</li>
+      <li>In Scriptable, tap <strong>+</strong>, paste, and tap <strong>Done</strong>. Touch and hold the new script to rename it <strong>Featherstone</strong>.</li>
+      <li>Tap the script to run it. You should see your verse.</li>
+      <li>On your Home Screen, touch and hold an empty spot, tap <strong>Edit</strong>, then <strong>Add Widget</strong>. Find Scriptable and add the medium size.</li>
+      <li>Touch and hold the widget, tap <strong>Edit Widget</strong>, and choose Featherstone under <strong>Script</strong>.</li>
+    </ol>
+    <p class="row-sub" style="margin: 12px 0 0;">Want two widgets that differ? Under <strong>Parameter</strong>, type <strong>letters</strong>, <strong>full</strong>, <strong>core</strong>, <strong>summary</strong> or <strong>ref</strong>, and that one ignores the Show choice above.</p>
+  </div>
+  <button class="btn" type="button" data-copy>Copy the script</button>
+  <details class="edit">
+    <summary>Show the script</summary>
+    <textarea class="input" rows="12" readonly data-script aria-label="Widget script" style="font-family: var(--mono); font-size: 12px;">{{ script }}</textarea>
+  </details>
+</main>
+{% endblock %}
+{% block scripts %}
+<script>
+  (function () {
+    // Save each choice as it's made, and show how it will look.
+    var form = document.querySelector("[data-widget]");
+    form.addEventListener("change", function () {
+      var body = new URLSearchParams(new FormData(form)), note = form.querySelector("[data-saved]");
+      body.set("quiet", "1");
+      fetch(form.action, { method: "POST", body: body }).then(function (r) {
+        if (!r.ok) throw new Error();
+        return r.json();
+      }).then(function (v) {
+        form.querySelector("[data-ref]").textContent = v.reference || "No verse yet";
+        form.querySelector("[data-body]").textContent = v.body || "Start one from your Backlog.";
+        note.textContent = "Saved. Your iPhone shows it the next time the widget refreshes.";
+      }).catch(function () { note.textContent = "That didn’t save. Check your connection and try again."; });
+    });
+    var b = document.querySelector("[data-copy]"), t = document.querySelector("[data-script]");
+    function byHand() {
+      t.closest("details").open = true; t.focus(); t.select();
+      b.textContent = "Select the script below and copy it";
+    }
+    b.addEventListener("click", function () {
+      if (!navigator.clipboard) return byHand();
+      navigator.clipboard.writeText(t.value).then(function () {
+        b.textContent = "Copied. Now paste it in Scriptable";
+      }, byHand);
+    });
+  })();
+</script>
+{% endblock %}

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from typing import Optional
 
 from flask import (Blueprint, abort, current_app, flash, redirect, render_template,
@@ -713,6 +713,34 @@ def manifest():
         ],
     }
     return current_app.response_class(json.dumps(data), mimetype="application/manifest+json")
+
+
+@bp.route("/widget", methods=["GET", "POST"])
+def widget_setup():
+    """Choose what the Home Screen widget shows, and how to add it: the script
+    to copy already has this app's own address in it."""
+    if request.method == "POST":
+        svc.save_widget_options(request.form.get("show", ""), request.form.get("verses", ""))
+        if request.form.get("quiet"):
+            return widget()
+        flash("Widget updated. Your iPhone shows it the next time it refreshes.")
+        return redirect(url_for("main.widget_setup"))
+    with current_app.open_resource("static/widget/featherstone.js", "r") as f:
+        script = re.sub(r'const ADDRESS = ".*?";',
+                        lambda _: f"const ADDRESS = {json.dumps('https://' + request.host)};", f.read())
+    return render_template("widget.html", tab="settings", script=script, opts=svc.widget_options(),
+                           shows=svc.WIDGET_SHOW, verses=svc.WIDGET_VERSES,
+                           now=svc.widget_verse(datetime.now(), today()))
+
+
+@bp.get("/widget.json")
+def widget():
+    """What the phone widget shows (static/widget/featherstone.js)."""
+    data = svc.widget_verse(datetime.now(), today(), request.args.get("show", "").strip().lower())
+    # "letters" and "text" are the names the first version of the script reads.
+    resp = current_app.json.response({**data, "letters": data["body"], "text": data["body"]})
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
 
 
 @bp.get("/sw.js")

@@ -1237,3 +1237,45 @@ def test_joseph_smith_books_are_spelled_the_way_the_text_service_does(monkeypatc
     texts._try_nephi(str(refs.parse("JS-H 1:17")))
     texts._try_nephi(str(refs.parse("Alma 34:14–15")))
     assert asked[0].endswith("q=Joseph Smith--History 1:17") and asked[1].endswith("q=Alma 34:14-15")
+
+
+def test_widget_shows_what_you_chose(app):
+    _no_autoadd()
+    c = app.test_client()
+    assert c.get("/widget.json").json["reference"] == ""
+    v = _start(app, "Alma 32:21")
+    svc.set_text(v, "And now as I said.\n\nFaith is not.", "test")
+    db.session.commit()
+    got = c.get("/widget.json").json
+    assert (got["id"], got["reference"], got["body"]) == (v.id, "Alma 32:21", "A n a I s.\nF i n.")
+    assert got["letters"] == got["body"]                            # the first script reads this name
+    assert c.get("/widget.json?show=Full").json["body"] == "And now as I said.\nFaith is not."
+    assert c.get("/widget.json?show=core").json["body"] == got["body"]        # none yet: first letters
+    tags.save_notes(v, "Faith isn't knowing.", 5, 7, [])
+    assert c.post("/widget", data={"show": "core", "quiet": 1}).json["body"] == f"“{v.phrase}”"
+    assert c.get("/widget.json").json["letters"] == f"“{v.phrase}”"
+    assert c.get("/widget.json?show=summary").json["body"] == "Faith isn't knowing."
+    assert c.get("/widget.json?show=ref").json["body"] == "Can you say it?"
+    c.post("/widget", data={"show": "bogus", "verses": "carry"})
+    assert svc.widget_options() == {"show": "core", "verses": "carry"}
+
+
+def test_widget_takes_turns_through_the_verses_you_carry(app):
+    from datetime import datetime
+    _no_autoadd()
+    weak, v = _start(app, "Ether 12:27"), _start(app, "Alma 32:21")
+    for i in range(2):
+        svc.record_review(weak, "shaky", "both", DAY + timedelta(days=i))
+    db.session.commit()
+    on = DAY + timedelta(days=1)
+    carried = {svc.memorize_verse().id} | {x.verse.id for x in svc.also_carry(svc.memorize_verse(), on)}
+    seen = lambda: {svc.widget_verse(datetime(2026, 12, 1) + timedelta(hours=3 * i), on)["id"] for i in range(8)}
+    assert seen() == {svc.memorize_verse().id}
+    svc.save_widget_options("letters", "carry")
+    assert len(carried) == 2 and seen() == carried
+
+
+def test_widget_setup_page_has_this_apps_address(app):
+    page = app.test_client().get("/widget", base_url="https://mac.example.ts.net:8444").get_data(as_text=True)
+    assert "https://mac.example.ts.net:8444" in page and "your-tailnet" not in page
+    assert 'href="/widget"' in app.test_client().get("/settings").get_data(as_text=True)

@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_icons.html" import icon %}
 {% block title %}Settings · Featherstone{% endblock %}
 {% block header %}
 <header class="top">
@@ -60,6 +61,16 @@
         <span class="row-main"><label class="name" for="notify_evening">Evening time</label></span>
         <input class="input" style="width: 128px;" type="time" id="notify_evening" name="notify_evening" value="{{ cfg.notify.evening }}">
       </div>
+    </div>
+  </section>
+
+  <section class="group">
+    <h2 class="eyebrow">Home Screen</h2>
+    <div class="list">
+      <a class="row" href="{{ url_for('main.widget_setup') }}">
+        <span class="row-main"><span class="row-title">Verse widget</span><span class="row-sub">A verse on your iPhone's Home Screen, and what it shows</span></span>
+        <span class="chev">{{ icon('chev', 16) }}</span>
+      </a>
     </div>
   </section>
 

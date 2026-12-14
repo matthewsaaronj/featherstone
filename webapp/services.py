@@ -789,6 +789,44 @@ def carry_practice_ids(on: date) -> list[str]:
     return ids
 
 
+# ---------------- the Home Screen widget ----------------
+
+WIDGET_SHOW = {"letters": "First letters", "full": "Full verse", "core": "Core phrase",
+               "summary": "Your summary", "ref": "Reference only"}
+WIDGET_VERSES = {"day": "Verse of the day", "carry": "Verses you're carrying, in turn"}
+WIDGET_TURN_HOURS = 3
+
+
+def widget_options() -> dict:
+    saved = json.loads(kv_get("widget") or "{}")
+    return {"show": saved.get("show") if saved.get("show") in WIDGET_SHOW else "letters",
+            "verses": saved.get("verses") if saved.get("verses") in WIDGET_VERSES else "day"}
+
+
+def save_widget_options(show: str, verses: str) -> None:
+    now = widget_options()
+    kv_set("widget", json.dumps({"show": show if show in WIDGET_SHOW else now["show"],
+                                 "verses": verses if verses in WIDGET_VERSES else now["verses"]}))
+    db.session.commit()
+
+
+def widget_verse(at: datetime, on: date, show: str = "") -> dict:
+    """What the widget shows now. `show` is one widget's own choice, over the
+    saved one. A verse without a core phrase or summary shows first letters."""
+    opts = widget_options()
+    show = show if show in WIDGET_SHOW else opts["show"]
+    v = memorize_verse()
+    if v is not None and opts["verses"] == "carry":
+        turn = [v] + [c.verse for c in also_carry(v, on)]
+        v = turn[int(at.timestamp() // (3600 * WIDGET_TURN_HOURS)) % len(turn)]
+    if v is None:
+        return {"id": "", "reference": "", "body": ""}
+    text = "\n".join(p.strip() for p in (v.text or "").split("\n\n"))
+    body = {"full": text, "core": f"“{v.phrase}”" if v.phrase else "", "summary": v.summary or "",
+            "ref": "Can you say it?"}.get(show) or first_letters(text)
+    return {"id": v.id, "reference": v.display_ref, "body": body}
+
+
 def choice_options(v: Verse, on: date) -> list[refs.Ref]:
     program = [x.ref for x in Verse.query.filter(Verse.id != v.id).all() if x.ref]
     seed = int(texts.sha1(f"{v.id}|{on.isoformat()}|choices")[:8], 16)

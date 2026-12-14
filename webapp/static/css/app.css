@@ -569,3 +569,10 @@ textarea.input.describe { min-height: 92px; font-family: inherit; line-height: 1
 .segs .d-shaky, .segs .d-held { background: #E0A030; }
 .segs .d-miss { background: #D6453B; }
 .segs .d-now { box-shadow: inset 0 0 0 1.5px var(--muted); }
+
+/* widget setup steps */
+.widget-steps { margin: 0; padding-left: 22px; display: flex; flex-direction: column; gap: 10px; line-height: 1.45; }
+.widget-preview { align-self: center; box-sizing: border-box; width: 338px; max-width: 100%; height: 158px; padding: 16px; overflow: hidden;
+  border-radius: 22px; background: var(--surface); box-shadow: 0 1px 2px rgba(20,30,50,.08), 0 8px 24px rgba(20,30,50,.12);
+  font-family: Georgia, serif; font-size: 15px; line-height: 1.22; }
+.widget-preview p { margin: 8px 0 0; white-space: pre-line; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 5; overflow: hidden; }
