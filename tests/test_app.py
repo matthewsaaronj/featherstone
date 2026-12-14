@@ -1227,3 +1227,13 @@ def test_carry_practice_never_counts(app):
     # and the real review still counts
     client.post(f"/review/{a.id}/grade", data={"result": "got", "mode": "both"})
     assert state()[0][1] == before[0][1] + 1
+
+
+def test_joseph_smith_books_are_spelled_the_way_the_text_service_does(monkeypatch):
+    from urllib.parse import unquote_plus
+    from scripture import refs, texts
+    asked = []
+    monkeypatch.setattr(texts, "_http_get_json", lambda url, timeout=10: asked.append(unquote_plus(url)))
+    texts._try_nephi(str(refs.parse("JS-H 1:17")))
+    texts._try_nephi(str(refs.parse("Alma 34:14–15")))
+    assert asked[0].endswith("q=Joseph Smith--History 1:17") and asked[1].endswith("q=Alma 34:14-15")

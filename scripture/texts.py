@@ -60,7 +60,8 @@ def _verses_from(data: Optional[dict], field: str) -> list[str]:
 
 
 def _try_nephi(reference: str) -> Optional[str]:
-    ref = re.sub(r"\s+", " ", reference.strip().replace("–", "-"))
+    # It spells Joseph Smith—History with two hyphens, and finds nothing otherwise.
+    ref = re.sub(r"\s+", " ", reference.strip().replace("–", "-").replace("—", "--"))
     url = f"{NEPHI_API_BASE}?{urllib.parse.urlencode({'q': ref})}"
     verses = _verses_from(_http_get_json(url), "scriptures")
     return format_paragraphs(verses) if verses else None
@@ -80,7 +81,8 @@ def fetch(reference: str) -> Optional[tuple[str, str]]:
     txt = _try_nephi(ref)
     if txt:
         return txt, "nephi.org"
-    txt = _try_bible(ref)
+    # Never ask a Bible service for Joseph Smith—Matthew: it could answer with Matthew.
+    txt = None if ref.startswith("Joseph Smith") else _try_bible(ref)
     if txt:
         return txt, "bible-api.com"
     return None
