@@ -343,6 +343,7 @@ select.input { appearance: none; -webkit-appearance: none; padding-right: 40px; 
 .dots i.d-todo { background: var(--dot-off); }
 .dots i.d-done { background: var(--accent); }
 .dots i.d-miss { background: #D6453B; }
+.dots i.d-held { background: #E0A030; }
 .row.urgent { box-shadow: inset 3px 0 0 #D6453B; }
 .today-badge { display: inline-block; white-space: nowrap; margin-right: 6px; padding: 0 7px; border-radius: 999px;
   font-size: 11px; font-weight: 600; line-height: 18px; vertical-align: 1px;
@@ -548,3 +549,23 @@ textarea.input.describe { min-height: 92px; font-family: inherit; line-height: 1
 .remember { gap: 24px; }
 .remember .label, .remember .help { margin: 0; }
 .remember .link-btn { align-self: flex-start; padding-left: 0; }
+
+/* tag page: tick verses you already have */
+.picker > summary { list-style: none; cursor: pointer; }
+.picker > summary::-webkit-details-marker { display: none; }
+.picker > form { margin-top: 12px; }
+.picker-list { max-height: 46vh; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+.picker-list .row { flex-shrink: 0; cursor: pointer; }
+.picker-list input { flex: none; width: 22px; height: 22px; margin: 0; accent-color: var(--accent); }
+.clip { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* how this verse is doing in its stage, where you grade yourself */
+.standing { display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px; }
+.standing p { margin: 0; font-size: 14px; color: var(--muted); }
+.standing p strong { color: var(--ink); font-weight: 600; }
+.segs { display: flex; gap: 3px; }
+.segs i { flex: 1; height: 8px; border-radius: 4px; background: var(--dot-off); }
+.segs .d-done { background: var(--accent); }
+.segs .d-shaky, .segs .d-held { background: #E0A030; }
+.segs .d-miss { background: #D6453B; }
+.segs .d-now { box-shadow: inset 0 0 0 1.5px var(--muted); }

@@ -10,7 +10,8 @@ never shift because a review was done late:
     Mastered  3, 6, 12 months apart (mastered.review_months), then every
               yearly_interval months, on the same day of month
 
-Each stage needs its full number of good reviews (Got it or Shaky). A review
+Each stage needs its full number of good reviews (Got it or Shaky), and the last
+one must be a Got it: a Shaky there holds the verse for one more review. A review
 stays open for a grace window after its date (grace_days: Daily same day only,
 Weekly 3 days, Monthly 7, Mastered 14). Done late but inside the window, it
 counts as that review. A "Missed" answer leaves it open to try again. When the
@@ -166,6 +167,18 @@ def record(s: Schedule, counted: bool, cfg: dict) -> Schedule:
         return Schedule(stage, 0, 0, due, s.anchor_weekday, s.anchor_day)
     nxt = replace(s, done=done)
     return replace(nxt, due=next_slot(nxt, s.due, cfg))
+
+
+def is_last(s: Schedule, cfg: dict) -> bool:
+    """A good review now would move the verse to the next stage."""
+    required = s.required(cfg)
+    return required is not None and s.done + 1 >= required
+
+
+def hold(s: Schedule, cfg: dict) -> Schedule:
+    """Shaky on a stage's last review: not a miss, but the verse stays for one
+    more review, on the next date."""
+    return replace(s, due=next_slot(s, s.due, cfg))
 
 
 def lose(s: Schedule, cfg: dict) -> Schedule:

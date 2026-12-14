@@ -89,6 +89,21 @@ def verses_of(t: Tag, stages=schedule.ACTIVE_STAGES) -> list[Verse]:
     return sorted((v for v in t.verses if v.stage in stages), key=svc._book_key)
 
 
+def without(t: Tag) -> list[Verse]:
+    """Verses that could still get this tag: the ones you know, then Backlog."""
+    left = [v for v in Verse.query.all() if t not in v.tags]
+    return sorted(left, key=lambda v: (v.stage == "backlog", svc._book_key(v)))
+
+
+def add_verses(t: Tag, ids: list[str]) -> list[Verse]:
+    """Tag verses you already have. Returns the ones that didn't have it yet."""
+    added = [v for v in without(t) if v.id in ids]
+    for v in added:
+        v.tags.append(t)
+    db.session.commit()
+    return added
+
+
 def all_tags() -> list[Tag]:
     return sorted((t for t in Tag.query.all() if t.verses), key=lambda t: t.name.casefold())
 

@@ -67,8 +67,18 @@ def tag(tid: int):
         flash("Tag renamed.")
         return redirect(url_for("main.tag", tid=t.id))
     return render_template("tag.html", tab="verses", t=t, known=tags.verses_of(t),
-                           queued=tags.verses_of(t, ("backlog",)),
+                           queued=tags.verses_of(t, ("backlog",)), others=tags.without(t),
                            ai_ready=ai.available(svc.openai_key()))
+
+
+@bp.post("/tags/<int:tid>/verses")
+def tag_verses(tid: int):
+    """Give this tag to verses you already have."""
+    t = db.session.get(Tag, tid) or abort(404)
+    added = tags.add_verses(t, request.form.getlist("vid"))
+    if added:
+        flash(f"Added {added[0].display_ref if len(added) == 1 else f'{len(added)} verses'} to “{t.name}”.")
+    return redirect(url_for("main.tag", tid=t.id))
 
 
 @bp.post("/tags/<int:tid>/delete")
@@ -502,6 +512,7 @@ def review():
         # Step 2: say the whole verse.
         ctx["ref"] = ref
         ctx["suggested"] = clues.combine(ref["grade"], "got")
+        ctx["standing"] = svc.standing(v, ctx["cfg"])
         return render_template("review_recite.html", **ctx)
     # Step 1: which verse is this? ?answer=type|choice switches style for this question.
     style = request.args.get("answer")

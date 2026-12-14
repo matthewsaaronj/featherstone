@@ -261,7 +261,9 @@ def is_practice(v: Verse, on: date) -> bool:
 
 def record_review(v: Verse, result: str, mode: str, on: date, answer: Optional[str] = None,
                   ref_grade: Optional[str] = None, random: bool = False) -> None:
-    """Record a quiz result. Got it / Shaky on an open review counts and moves on.
+    """Record a quiz result. Got it / Shaky on an open review counts and moves on,
+    except that a stage's last review takes a Got it: Shaky there closes the
+    review without counting, so the verse stays for one more.
     Missed leaves the review open and brings the verse back tomorrow; if its
     window closes first, catch-up counts it missed (see schedule.catch_up)."""
     cfg = get_settings()
@@ -270,9 +272,10 @@ def record_review(v: Verse, result: str, mode: str, on: date, answer: Optional[s
         return
     practice = is_practice(v, on)
     counted = result in ("got", "shaky")
+    held = result == "shaky" and not practice and schedule.is_last(s, cfg)
     db.session.add(Review(verse_id=v.id, slot_date=None if practice else s.due, stage=s.stage,
                           position=s.done, mode=mode, result=result,
-                          counted=counted and not practice, practice=practice,
+                          counted=counted and not practice and not held, practice=practice,
                           answer=answer, ref_grade=ref_grade, random=random and practice,
                           reviewed_at=_stamp(on)))
     if practice:
@@ -280,7 +283,7 @@ def record_review(v: Verse, result: str, mode: str, on: date, answer: Optional[s
             v.retry_date = None  # an old practice retry, now done
     else:
         if counted:
-            v.apply(schedule.record(s, counted=True, cfg=cfg))
+            v.apply(schedule.hold(s, cfg) if held else schedule.record(s, counted=True, cfg=cfg))
             v.retry_date = None
             v.hint_salt = 0
         else:
@@ -342,10 +345,12 @@ def _item(v: Verse, on: date, cfg: dict, practice: bool = False) -> Item:
     return it
 
 
-def _timeline(v: Verse, s: schedule.Schedule) -> list[tuple[date, str]]:
+def _timeline(v: Verse, s: schedule.Schedule, shaky: bool = False) -> list[tuple[date, str]]:
     """This stage's closed review slots, oldest first: (slot date, "d-done" | "d-miss").
     A slot is done if a counted review landed on it, missed if it was lost or
-    failed and never made good. The open slot (s.due) isn't settled yet."""
+    failed and never made good. The open slot (s.due) isn't settled yet.
+    With shaky=True, a done slot graded Shaky is "d-shaky". A Shaky that held the
+    verse back on its last review is "d-held"."""
     slots: dict[date, str] = {}
     for r in v.reviews:  # newest first
         if r.mode == "manual":
@@ -353,7 +358,9 @@ def _timeline(v: Verse, s: schedule.Schedule) -> list[tuple[date, str]]:
         if r.stage != s.stage or r.practice or r.slot_date is None or r.slot_date >= s.due:
             continue
         if r.counted:
-            slots[r.slot_date] = "d-done"
+            slots[r.slot_date] = "d-shaky" if shaky and r.result == "shaky" else "d-done"
+        elif r.result == "shaky":
+            slots[r.slot_date] = "d-held"
         elif r.result in ("skipped", "missed"):
             slots.setdefault(r.slot_date, "d-miss")
     return sorted(slots.items())
@@ -364,11 +371,36 @@ def _dot_order(line: list[tuple[date, str]], done: int, extra: int) -> list[str]
     the truth; history fills in the order. Reviews older than the history (from
     before it was kept) go first."""
     seq = [kind for _, kind in line]
-    for kind, want in (("d-done", done), ("d-miss", extra)):
-        while seq.count(kind) > want:
-            seq.remove(kind)  # drops the oldest
-    return (["d-done"] * (done - seq.count("d-done")) +
+    good = ("d-done", "d-shaky")
+    for kinds, want in ((good, done), (("d-miss",), extra)):
+        while sum(k in kinds for k in seq) > want:
+            seq.remove(next(k for k in seq if k in kinds))  # drops the oldest
+    return (["d-done"] * (done - sum(k in good for k in seq)) +
             ["d-miss"] * (extra - seq.count("d-miss")) + seq)
+
+
+def standing(v: Verse, cfg: dict) -> Optional[dict]:
+    """How a verse is doing in its stage, shown where you grade yourself: one
+    piece per review, and whether a good one now moves it to the next stage."""
+    s = v.sched()
+    if s is None:
+        return None
+    total = s.required(cfg)
+    if total is None:      # Mastered has no end: its last few reviews instead
+        kinds = {"got": "d-done", "shaky": "d-shaky", "missed": "d-miss", "skipped": "d-miss"}
+        segs = [kinds[r.result] for r in v.reviews if r.result in kinds and not r.practice][:6][::-1]
+        text = f"Last {len(segs)} reviews" if len(segs) > 1 else "Last review"
+    else:
+        segs = _dot_order(_timeline(v, s, shaky=True), s.done, s.extra)
+        text = f"{s.done} of {total} done"
+    for kinds, word in ((("d-shaky", "d-held"), "shaky"), (("d-miss",), "missed")):
+        n = sum(k in kinds for k in segs)
+        if n:
+            text += f" · {n} {word}"
+    if total is not None:
+        segs += ["d-todo d-now"] + ["d-todo"] * (total - s.done - 1)
+    last = schedule.is_last(s, cfg)
+    return {"segs": segs, "text": text, "next": schedule.NEXT_STAGE[s.stage] if last else None} if segs else None
 
 
 # ---------------- verse of the day ----------------
@@ -583,9 +615,9 @@ def _seed(v: Verse, on: date, what: str) -> int:
 class ReviewPlan:
     """What a two-step review shows: the clue for "Which verse is this?", then
     the help on offer for "Now say the whole verse"."""
-    clue_kind: str          # full | sentence | phrase | core | summary
+    clue_kind: str          # full (no text, or a tiny verse) | sentence | phrase | core | summary
     clue: str
-    support: str            # full | letters | blanks | none
+    support: str            # letters | blanks | none
     tokens: list            # words with blanks, for support == "blanks"
 
 
@@ -617,17 +649,24 @@ def review_plan(v: Verse, on: date, cfg: dict) -> ReviewPlan:
     pos = v.done or 0
     text = v.text or ""
     kind = clues.clue_kind(v.stage, pos, _seed(v, on, "cluekind"))
-    clue = clues.clue(text, kind, _seed(v, on, "clue"), _other_words(v)) if text and kind != "full" else ""
-    if kind != "full" and " ".join(clue.split()) == " ".join(text.split()):
-        kind = "full"  # a short verse: the "sentence" is the whole thing
-    if text and kind != "full":
-        kind, clue = own_clue(v, on) or (kind, clue)
+    clue = ""
+    if text:
+        seed, df = _seed(v, on, "clue"), _other_words(v)
+        own = own_clue(v, on)
+        if own:            # what you wrote, whole: never a piece of your core phrase
+            kind, clue = own
+        else:
+            clue = clues.short(clues.clue(text, kind, seed, df), text, seed, df)
+            if " ".join(clue.split()) == " ".join(text.split()):
+                kind = "full"      # a verse of a few words
     support = "none"
-    if text and cfg["obfuscation"].get("enabled", True):
+    s = v.sched()
+    last = s is not None and schedule.is_last(s, cfg)     # moving up should be earned from memory
+    if text and not last and cfg["obfuscation"].get("enabled", True):
         support = clues.support_kind(v.stage, pos, _seed(v, on, "support"))
     tokens = []
     if support == "blanks":
-        ratio = min(hints.visible_ratio(v.stage, pos, cfg), 0.7)
+        ratio = min(hints.visible_ratio(v.stage, pos, cfg), 0.35)
         ratio = max(ratio, 0.1)
         tokens = hints.tokenize(text, ratio, hints.seed_for(v.id, v.stage, pos, v.hint_salt),
                                 int(cfg["obfuscation"].get("min_word_len", 3)))

@@ -15,8 +15,8 @@ from __future__ import annotations
 import random
 import re
 
-CLUE_KINDS = ("full", "sentence", "phrase")
-SUPPORT_KINDS = ("full", "letters", "blanks", "none")
+CLUE_KINDS = ("sentence", "phrase")
+SUPPORT_KINDS = ("letters", "blanks", "none")
 
 # A sentence ends at . ; : ? ! (a closing quote or bracket may follow).
 _SENTENCE_END = re.compile(r"(?<=[.;:?!])[’”'\")\]]*\s+")
@@ -35,7 +35,7 @@ def _words(s: str) -> list[str]:
 def clue_kind(stage: str, position: int, seed: int) -> str:
     """position = good reviews so far in this stage (0 = first)."""
     if stage == "daily":
-        return "full" if position < 2 else "sentence" if position < 5 else "phrase"
+        return "sentence" if position < 5 else "phrase"
     if stage == "weekly":
         return "sentence" if position == 0 or random.Random(seed).random() < 0.4 else "phrase"
     return "phrase"
@@ -161,25 +161,37 @@ def clue(text: str, kind: str, seed: int, df: dict[str, int] | None = None) -> s
     return text
 
 
-# Help for step 2, as weights per stage band.
+def short(part: str, text: str, seed: int, df: dict[str, int] | None = None) -> str:
+    """Trim a clue that would hand you the verse just before you say it: never
+    more than a third of the verse, or 12 words, kept to its most telling words."""
+    flat = _flat(part)
+    words = _words(flat)
+    most = max(5, min(12, len(_words(text)) // 3))
+    if len(words) <= most:
+        return flat
+    # Openings of clauses read best; any stretch will do if none is fair.
+    ends = [len(_words(c)) for c in _CLAUSE_END.split(flat) if c]
+    starts = [sum(ends[:i]) for i in range(len(ends))]
+    runs = [" ".join(words[i:i + most]) for i in starts if i + most <= len(words)]
+    runs = _with_windows(_clause_runs(flat, 5, most) + runs, words, most, most, df)
+    return _pick(runs, random.Random(seed), df).rstrip(",;:—–- ").lstrip(_TRAILING + " ")
+
+
+# Help for step 2, as weights per stage band. Past Daily the verse has to come
+# from memory: help is there to ask for, never already showing. The whole verse
+# never shows until you ask, even on the first day.
 _SUPPORT_WEIGHTS = {
     "daily-early": {"letters": 0.5, "blanks": 0.5},
-    "daily-late": {"letters": 0.35, "blanks": 0.45, "none": 0.2},
-    "weekly": {"letters": 0.3, "blanks": 0.4, "none": 0.3},
-    "monthly": {"letters": 0.2, "blanks": 0.3, "none": 0.5},
+    "daily-late": {"letters": 0.2, "blanks": 0.2, "none": 0.6},
 }
 
 
 def support_kind(stage: str, position: int, seed: int) -> str:
-    if stage == "mastered":
+    if stage != "daily":
         return "none"
-    if stage == "daily":
-        if position == 0:
-            return "full"
-        band = "daily-early" if position < 4 else "daily-late"
-    else:
-        band = stage if stage in _SUPPORT_WEIGHTS else "monthly"
-    weights = _SUPPORT_WEIGHTS[band]
+    if position == 0:
+        return "letters"
+    weights = _SUPPORT_WEIGHTS["daily-early" if position < 4 else "daily-late"]
     roll, total = random.Random(seed).random(), 0.0
     for kind, w in weights.items():
         total += w

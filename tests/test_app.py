@@ -231,14 +231,20 @@ def test_clue_shrinks_through_daily():
     text = ("Therefore God gave unto them commandments, after having made known unto them the plan "
             "of redemption, that they should not do evil, the penalty thereof being a second death; "
             "for on such the plan of redemption could have no power.")
-    assert [clues.clue_kind("daily", p, 1) for p in range(7)] == ["full"] * 2 + ["sentence"] * 3 + ["phrase"] * 2
+    assert [clues.clue_kind("daily", p, 1) for p in range(7)] == ["sentence"] * 5 + ["phrase"] * 2
     for seed in range(20):
         ph = clues.phrase(text, seed)
         assert 10 <= len(ph.split()) <= 16 and ph in text
         se = clues.sentence(text, seed)
         assert se in text and 7 <= len(se.split()) < len(text.split())
     assert {clues.phrase(text, s) for s in range(20)} != {clues.phrase(text, 0)}   # varies by day
-    assert clues.support_kind("daily", 0, 1) == "full" and clues.support_kind("mastered", 3, 1) == "none"
+    assert clues.support_kind("daily", 0, 1) == "letters" and clues.support_kind("mastered", 3, 1) == "none"
+    # past Daily, nothing shows until you ask
+    for st in ("weekly", "monthly", "mastered"):
+        assert {clues.support_kind(st, p, s) for p in range(5) for s in range(50)} == {"none"}
+    assert "none" not in {clues.support_kind("daily", 2, s) for s in range(50)}
+    late = [clues.support_kind("daily", 5, s) for s in range(1000)]
+    assert 520 < late.count("none") < 680 and {"letters", "blanks"} < set(late)
     assert clues.combine("exact", "got") == "got" and clues.combine("wrong", "got") == "shaky"
     assert clues.display(text, "Therefore God gave unto them commandments") == "Therefore God gave unto them commandments…"
     assert clues.display("men are, that they might have joy.", "that they might have joy.") == "…that they might have joy."
@@ -888,12 +894,113 @@ def test_clues_use_what_you_wrote(app):
     assert wk.count("core") > wk.count("summary") and mo.count("summary") > mo.count("core")
     assert set(kinds("mastered")) == {"summary"}
     v.done = 0; _place(v, "daily")
-    assert svc.review_plan(v, DAY, cfg).clue_kind == "full"           # the first days show it all
+    assert svc.review_plan(v, DAY, cfg).clue_kind == "core"
     tags.save_notes(v, "", 14, 27, [])
     assert set(kinds("mastered")) == {"core"}
     # the text changed and the phrase isn't in it: back to a segment, and it's yours to redo
     svc.set_text(v, "Nothing of the kind, only other words that go on for a good while, and then some more.", "test")
     assert not {"core", "summary"} & set(kinds("monthly")) and not v.notes_done
+
+
+def test_review_never_hands_you_the_verse_first(app):
+    _no_autoadd()
+    cfg = svc.get_settings()
+    v = _start(app, "Alma 32:21")
+    svc.set_text(v, "And now as I said concerning faith, faith is not to have a perfect knowledge of things; "
+                    "therefore if ye have faith ye hope for things which are not seen, which are true. "
+                    "And now, behold, I say unto you, and I would that ye should remember, that God is "
+                    "merciful unto all who believe on his name.", "test")
+    n = len(v.text.split())
+    for notes in (False, True):
+        if notes:
+            tags.save_notes(v, "", 2, 25, [])
+        for done in range(7):
+            v.done = done
+            for i in range(20):
+                plan = svc.review_plan(v, DAY + timedelta(days=i), cfg)
+                if notes:      # your core phrase, whole, every time
+                    assert (plan.clue_kind, plan.clue) == ("core", v.phrase)
+                else:          # nothing picked: a short piece of the verse
+                    assert len(plan.clue.split()) <= max(5, min(12, n // 3))
+                    assert " ".join(plan.clue.split()) in " ".join(v.text.split())
+                assert plan.support in ("letters", "blanks", "none")
+    tags.save_notes(v, "My own summary.", 0, n - 1, [])
+    v.done = 0; db.session.commit()
+    c = app.test_client()
+    c.get("/review?start=1")
+    c.post(f"/review/{v.id}/check", data={"answer": "Alma 32:21"})
+    page = c.get("/review").get_data(as_text=True)
+    assert 'data-view="full" hidden>' in page and "data-notes hidden>" in page
+    assert 'data-show="full"' in page
+
+
+def test_grading_shows_how_the_verse_is_doing(app):
+    _no_autoadd()
+    cfg = svc.get_settings()
+    v = _start(app, "Alma 32:21")
+    assert svc.standing(v, cfg)["segs"] == ["d-todo d-now"] + ["d-todo"] * 6
+    svc.record_review(v, "got", "both", DAY)
+    svc.record_review(v, "shaky", "both", DAY + timedelta(days=1))
+    svc.daily_upkeep(DAY + timedelta(days=3))                 # day 3 missed
+    db.session.refresh(v)
+    st = svc.standing(v, cfg)
+    assert st["segs"][:4] == ["d-done", "d-shaky", "d-miss", "d-todo d-now"]
+    assert st["text"] == "2 of 7 done · 1 shaky · 1 missed" and st["next"] is None
+    dots = svc.today_view(DAY + timedelta(days=3))["due_by_stage"]["daily"][0].dots
+    assert dots[:3] == ["d-done", "d-done", "d-miss"]         # Today's dots are as before
+    v.done = 6; db.session.commit()
+    assert svc.standing(v, cfg)["next"] == "weekly"
+    _place(v, "mastered")
+    assert svc.standing(v, cfg)["next"] is None
+
+
+def test_last_review_of_a_stage_takes_a_got_it(app):
+    _no_autoadd()
+    cfg = svc.get_settings()
+    v = _start(app, "Alma 32:21")
+    for i in range(6):
+        svc.record_review(v, "shaky", "both", DAY + timedelta(days=i))      # these still count
+    assert (v.stage, v.done) == ("daily", 6)
+    svc.record_review(v, "shaky", "both", DAY + timedelta(days=6))          # the last one doesn't
+    assert (v.stage, v.done, v.extra) == ("daily", 6, 0)
+    assert v.due_date == DAY + timedelta(days=7) and v.retry_date is None
+    svc.daily_upkeep(DAY + timedelta(days=7))
+    db.session.refresh(v)
+    assert v.extra == 0                                                     # it isn't a miss
+    st = svc.standing(v, cfg)
+    assert st["segs"] == ["d-shaky"] * 6 + ["d-held", "d-todo d-now"] and "7 shaky" in st["text"]
+    svc.record_review(v, "missed", "both", DAY + timedelta(days=7))
+    assert v.stage == "daily"
+    svc.daily_upkeep(DAY + timedelta(days=8))
+    db.session.refresh(v)
+    svc.record_review(v, "got", "both", DAY + timedelta(days=8))
+    assert (v.stage, v.done, v.extra) == ("weekly", 0, 0)
+    # the same at the end of Weekly, a week later; a wrong reference makes it Shaky too
+    v.done = 3; db.session.commit()
+    due = v.due_date
+    c = app.test_client()
+    app.config["TODAY_OVERRIDE"] = due.isoformat()
+    c.get("/review?start=1")
+    c.post(f"/review/{v.id}/check", data={"answer": "Alma 5:1"})
+    assert "stays in Weekly" in c.get("/review").get_data(as_text=True)
+    c.post(f"/review/{v.id}/grade", data={"result": "got", "mode": "both"})
+    db.session.expire_all()
+    assert (v.stage, v.done, v.due_date) == ("weekly", 3, due + timedelta(days=7))
+    # practice never holds or moves anything
+    svc.record_review(v, "shaky", "both", due + timedelta(days=1))
+    assert (v.stage, v.done, v.due_date) == ("weekly", 3, due + timedelta(days=7))
+
+
+def test_last_review_before_a_new_stage_says_so(app):
+    _no_autoadd()
+    v = _start(app, "Alma 32:21")
+    v.done = 6; db.session.commit()
+    c = app.test_client()
+    c.get("/review?start=1")
+    c.post(f"/review/{v.id}/check", data={"answer": "Alma 32:21"})
+    page = c.get("/review").get_data(as_text=True)
+    assert {svc.review_plan(v, DAY + timedelta(days=i), svc.get_settings()).support for i in range(30)} == {"none"}
+    assert "Last review before Weekly" in page and 'class="segs"' in page
 
 
 def test_tag_question_opens_the_review_once(app):
@@ -973,6 +1080,27 @@ def test_practice_has_no_tag_question(app):
     c = app.test_client()
     for data in ({"carry": "1"}, {"stage": "weekly"}, {"verse": a.id}):
         assert c.post("/practice", data=data).location == "/review"
+
+
+def test_add_existing_verses_from_the_tag_page(app):
+    _no_autoadd()
+    a, b = _graced(), _graced("Moroni 10:32")
+    q = svc.add_verse("Ether 12:27").verse
+    tags.save_notes(a, "mine", None, None, ["Grace"])
+    tags.save_notes(b, "keep me", None, None, ["Faith"])
+    t, c = tags.find("Grace"), app.test_client()
+    page = c.get(f"/tags/{t.id}").get_data(as_text=True)
+    assert f'value="{b.id}"' in page and f'value="{q.id}"' in page
+    assert f'value="{a.id}"' not in page                     # already has it
+    before = [(v.stage, v.done, v.due_date, len(v.reviews)) for v in (b, q)]
+    c.post(f"/tags/{t.id}/verses", data={"vid": [b.id, q.id, a.id, "nope"]})
+    db.session.expire_all()
+    assert {v.id for v in t.verses} == {a.id, b.id, q.id} and len(t.verses) == 3
+    assert {x.name for x in b.tags} == {"Faith", "Grace"} and b.summary == "keep me"
+    assert [(v.stage, v.done, v.due_date, len(v.reviews)) for v in (b, q)] == before
+    assert "data-picker>" not in c.get(f"/tags/{t.id}").get_data(as_text=True)   # none left
+    assert c.post(f"/tags/{t.id}/verses").status_code == 302                     # nothing ticked
+    assert c.post("/tags/999/verses").status_code == 404
 
 
 def test_rename_merge_and_remove_tag(app):

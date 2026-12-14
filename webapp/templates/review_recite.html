@@ -28,7 +28,7 @@
 
   <article class="card quiz-card recite-card" data-recite data-start="{{ plan.support }}">
     {% if v.text %}
-    <div class="scripture" data-view="full" {% if plan.support != 'full' %}hidden{% endif %}>{{ marked_text(v) }}</div>
+    <div class="scripture" data-view="full" hidden>{{ marked_text(v) }}</div>
     <div class="scripture letters" data-view="letters" {% if plan.support != 'letters' %}hidden{% endif %}>
       {% set paras = v.text.split('\n\n') %}{% for p in paras %}<p>{{ first_letters(p) }}</p>{% endfor %}
     </div>
@@ -37,14 +37,13 @@
     {% endif %}
     <p class="recite-note" data-view="none" {% if plan.support != 'none' %}hidden{% endif %}>Say it from memory, then check yourself.</p>
     <p class="recite-help">
-      {% if plan.support == 'full' %}Read it through, then look away and say it.
-      {% elif plan.support == 'letters' %}First letters of each word.
+      {% if plan.support == 'letters' %}First letters of each word.
       {% elif plan.support == 'blanks' %}Some words hidden.{% endif %}
     </p>
     <div class="ladder">
       {% if plan.support == 'none' %}<button class="btn secondary small" type="button" data-show="letters">First letters</button>{% endif %}
       {% if plan.support == 'blanks' %}<button class="btn secondary small" type="button" data-toggle-blanks aria-pressed="false">Show missing words</button>
-      {% elif plan.support != 'full' %}<button class="btn secondary small" type="button" data-show="full">Show verse</button>{% endif %}
+      {% else %}<button class="btn secondary small" type="button" data-show="full">Show verse</button>{% endif %}
     </div>
     {% else %}
     <p class="recite-note">No text saved for this verse yet.</p>
@@ -52,16 +51,24 @@
   </article>
 
   {% if v.has_notes %}
-  <section class="group" data-notes {% if plan.support != 'full' %}hidden{% endif %}>
+  <section class="group" data-notes hidden>
     <h2 class="eyebrow">What I remember</h2>
     <div class="card stack">{{ notes(v) }}</div>
   </section>
   {% endif %}
 
   <div class="quiz-grade">
+    {% if standing %}
+    <div class="standing">
+      <div class="segs" aria-hidden="true">{% for k in standing.segs %}<i class="{{ k }}"></i>{% endfor %}</div>
+      <p><strong>{{ STAGE_TITLES[v.stage] }}</strong> · {{ standing.text }}</p>
+      {% if standing.next and not practice %}<p class="last-one"><strong>Last review before {{ STAGE_TITLES[standing.next] }}, so be strict.</strong> Only Got it moves it up. Shaky keeps it in {{ STAGE_TITLES[v.stage] }} for one more review.</p>{% endif %}
+    </div>
+    {% endif %}
     <p class="grade-q">How did saying the verse go?</p>
     {{ grade_buttons('both', suggested='got') }}
-    {% if ref.grade != 'exact' %}<p class="grade-note">The reference was off, so a good recitation counts as Shaky.</p>{% endif %}
+    {% if ref.grade != 'exact' %}<p class="grade-note">The reference was off, so a good recitation counts as Shaky{% if standing and standing.next and not practice %} and the verse stays in {{ STAGE_TITLES[v.stage] }}{% endif %}.</p>{% endif %}
+    <p class="grade-note" data-peeked hidden>You used the first letters, so Shaky is suggested. The grade is still yours.</p>
   </div>
 
   <form method="post" action="{{ url_for('main.review_skip', vid=v.id) }}" class="skip">
@@ -101,6 +108,12 @@
           if (help) help.textContent = "";
         } else if (help) {
           help.textContent = "First letters of each word.";
+        }
+        if (view === "letters") {     // needed a hint: suggest Shaky
+          document.querySelectorAll(".grade-btn").forEach(function (g) {
+            g.classList.toggle("pick", g.value === "shaky");
+          });
+          document.querySelector("[data-peeked]").hidden = false;
         }
       });
     });

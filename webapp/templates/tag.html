@@ -26,10 +26,30 @@
 <main class="content">
   {% if known %}<section class="group"><h2 class="eyebrow">Verses you know</h2>{{ rows(known) }}</section>{% endif %}
   {% if queued %}<section class="group"><h2 class="eyebrow">In Backlog</h2>{{ rows(queued) }}</section>{% endif %}
+  {% if others %}
+  <details class="picker" data-picker>
+    <summary class="btn secondary">{{ icon('add', 20) }}Add one of my verses</summary>
+    <form method="post" action="{{ url_for('main.tag_verses', tid=t.id) }}" class="stack">
+      <input class="input search" type="search" data-find placeholder="Search {{ others|length }} verses" aria-label="Search your verses by reference, words, summary or tag" autocomplete="off" autocorrect="off" enterkeyhint="search">
+      <div class="list picker-list">{% for v in others %}
+        <label class="row" data-ref="{{ v.display_ref|lower }}" data-text="{{ (v.text or '')|lower }} {{ (v.summary or '')|lower }} {{ v.tags|map(attribute='name')|join(' ')|lower }}">
+          <input type="checkbox" name="vid" value="{{ v.id }}">
+          <span class="row-main">
+            <span class="row-title">{{ v.display_ref }}</span>
+            <span class="row-sub clip">{{ v.summary or v.phrase or v.text or '' }}</span>
+          </span>
+          <span class="row-sub">{{ STAGE_TITLES[v.stage] }}</span>
+        </label>
+      {% endfor %}</div>
+      <p class="row-sub" data-none hidden style="margin: 0 8px;">None of your verses match that.</p>
+      <button class="btn" type="submit" data-go>Add to this tag</button>
+    </form>
+  </details>
+  {% endif %}
   {% if ai_ready %}
   <form method="post" action="{{ url_for('main.add') }}" onsubmit="var b=this.querySelector('button'); b.textContent='Finding a verse…'; setTimeout(function(){b.disabled=true;});">
     <input type="hidden" name="topic" value="{{ t.name }}">
-    <button class="btn ghost" type="submit" name="action" value="suggest">{{ icon('spark', 20) }}Find another verse on this</button>
+    <button class="btn ghost" type="submit" name="action" value="suggest">{{ icon('spark', 20) }}Find a new verse on this</button>
   </form>
   {% endif %}
   <details class="edit card" style="padding: 4px 16px;">
@@ -49,4 +69,39 @@
     </div>
   </details>
 </main>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  (function () {
+    var box = document.querySelector("[data-picker]");
+    if (!box) return;
+    var find = box.querySelector("[data-find]"), go = box.querySelector("[data-go]");
+    var none = box.querySelector("[data-none]");
+    var rows = Array.prototype.slice.call(box.querySelectorAll("label.row"));
+    function words(s) { return s.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean); }
+    function starts(list, t) { return list.some(function (w) { return w.indexOf(t) === 0; }); }
+    // "3 ne 27" finds references; if no reference fits, look in the verse,
+    // your summary and tags. Ticked verses stay in view.
+    function filter() {
+      var q = words(find.value);
+      var hits = rows.filter(function (r) { return q.every(function (t) { return starts(words(r.dataset.ref), t); }); });
+      if (!hits.length) hits = rows.filter(function (r) {
+        var all = words(r.dataset.ref + " " + r.dataset.text);
+        return q.every(function (t) { return starts(all, t); });
+      });
+      rows.forEach(function (r) { r.hidden = hits.indexOf(r) < 0 && !r.querySelector("input").checked; });
+      none.hidden = hits.length > 0;
+    }
+    function count() {
+      var n = box.querySelectorAll("input:checked").length;
+      go.disabled = !n;
+      go.textContent = n ? "Add " + n + (n === 1 ? " verse" : " verses") : "Add to this tag";
+    }
+    find.addEventListener("input", filter);
+    find.addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); find.blur(); } });
+    box.addEventListener("change", count);
+    filter(); count();
+  })();
+</script>
 {% endblock %}

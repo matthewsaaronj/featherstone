@@ -19,7 +19,7 @@
   </article>
   {% else %}
   <article class="card scripture quiz-card clue-card">
-    <p class="clue-label">{{ 'A sentence from the verse' if plan.clue_kind == 'sentence' else 'A phrase from the verse' }}</p>
+    <p class="clue-label">{{ 'From the verse' }}</p>
     <p class="clue-text">{{ clue_display(v.text, plan.clue) }}</p>
   </article>
   {% endif %}
