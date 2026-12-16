@@ -746,26 +746,84 @@ def needs_work(v: Verse) -> bool:
 
 
 CARRY_MAX = 3
+CARRY_SKIP_DAYS = 7     # a verse you take off the list stays off this long
 
 
 @dataclass
 class Carry:
     verse: Verse
-    reason: str                    # missed | needs_work
+    reason: str                    # picked | missed | needs_work
     shaky: int = 0                 # needs_work: shaky or missed in the last 4
     until: Optional[date] = None   # missed: last day the open review still counts
 
 
+def _carry_state() -> dict:
+    """{"picked": [verse ids, in the order you added them],
+        "skip": {verse id: last day it stays off the list}}"""
+    raw = json.loads(kv_get("carry") or "{}")
+    return {"picked": list(raw.get("picked") or []), "skip": dict(raw.get("skip") or {})}
+
+
+def _save_carry_state(state: dict) -> None:
+    kv_set("carry", json.dumps(state))
+
+
+def carry_picked(on: Optional[date] = None) -> list[Verse]:
+    """The verses you chose to carry that are still active."""
+    out = []
+    for vid in _carry_state()["picked"]:
+        v = db.session.get(Verse, vid)
+        if v is not None and v.is_active:
+            out.append(v)
+    return out
+
+
+def is_carry_picked(v: Verse) -> bool:
+    return v.id in _carry_state()["picked"]
+
+
+def pick_carry(v: Verse) -> bool:
+    """Carry this verse until you take it off. False if you already carry CARRY_MAX."""
+    state = _carry_state()
+    if v.id in state["picked"]:
+        return True
+    m = memorize_verse()
+    if len([x for x in carry_picked() if x != m]) >= CARRY_MAX:
+        return False
+    state["picked"] = [i for i in state["picked"] if (x := db.session.get(Verse, i)) and x.is_active]
+    state["picked"].append(v.id)
+    state["skip"].pop(v.id, None)
+    _save_carry_state(state)
+    return True
+
+
+def drop_carry(v: Verse, on: date) -> None:
+    """Take a verse off Also carry. One you picked just comes off; one the app
+    picked stays off for CARRY_SKIP_DAYS, then can come back if it still needs it."""
+    state = _carry_state()
+    if v.id in state["picked"]:
+        state["picked"].remove(v.id)
+    else:
+        state["skip"][v.id] = (on + timedelta(days=CARRY_SKIP_DAYS - 1)).isoformat()
+    state["skip"] = {k: d for k, d in state["skip"].items() if d >= on.isoformat()}
+    _save_carry_state(state)
+
+
 def also_carry(exclude: Optional[Verse], on: Optional[date] = None) -> list[Carry]:
     """Up to CARRY_MAX verses worth carrying besides the verse of the day.
-    First, Weekly/Monthly/Mastered reviews you missed that are still open (the
-    soonest deadline first): get one before its window closes and it counts.
-    Then the verses that need the most work."""
+    First, the ones you picked yourself. Then Weekly/Monthly/Mastered reviews
+    you missed that are still open (the soonest deadline first): get one before
+    its window closes and it counts. Then the verses that need the most work.
+    Verses you took off the list are left out until their time is up."""
     on = on or date.today()
     cfg = get_settings()
+    state = _carry_state()
+    picked = [Carry(v, "picked") for v in carry_picked() if exclude is None or v.id != exclude.id]
+    taken = {c.verse.id for c in picked}
+    skip = {k for k, d in state["skip"].items() if d >= on.isoformat()}
     missed, weak = [], []
     for v in Verse.query.filter(Verse.stage.in_(schedule.ACTIVE_STAGES)).all():
-        if exclude is not None and v.id == exclude.id:
+        if (exclude is not None and v.id == exclude.id) or v.id in taken or v.id in skip:
             continue
         s = v.sched()
         if (v.stage != "daily" and s is not None and v.retry_date is not None
@@ -777,7 +835,7 @@ def also_carry(exclude: Optional[Verse], on: Optional[date] = None) -> list[Carr
             weak.append(((n, -schedule.ACTIVE_STAGES.index(v.stage), v.extra), Carry(v, "needs_work", shaky=n)))
     missed.sort(key=lambda c: (c.until, c.verse.reference))
     weak.sort(key=lambda kc: kc[0], reverse=True)
-    return (missed + [c for _, c in weak])[:CARRY_MAX]
+    return (picked + missed + [c for _, c in weak])[:CARRY_MAX]
 
 
 def carry_practice_ids(on: date) -> list[str]:

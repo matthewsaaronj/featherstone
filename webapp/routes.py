@@ -165,9 +165,20 @@ def verse(vid: str):
         reviews=v.reviews[:8], overdue=bool(s and schedule.is_overdue(s, today())),
         struggling=svc.struggling(v), move_back=svc.MOVE_BACK.get(v.stage),
         memorizing=(svc.memorize_verse() == v),
+        carry=_carry_status(v),
         is_up_next=(v.stage == "backlog" and svc.up_next() == v),
         ai_ready=ai.available(svc.openai_key()),
     )
+
+
+def _carry_status(v: Verse) -> Optional[str]:
+    """"picked", "auto" (on Also carry because the app chose it) or "" (not on it)."""
+    m = svc.memorize_verse()
+    if not v.is_active or v == m:
+        return None
+    if svc.is_carry_picked(v):
+        return "picked"
+    return "auto" if any(c.verse == v for c in svc.also_carry(m, today())) else ""
 
 
 @bp.get("/memorize")
@@ -197,6 +208,26 @@ def verse_memorize(vid: str):
     db.session.commit()
     flash(f"{v.display_ref} is your verse of the day.")
     return redirect(url_for("main.index"))
+
+
+@bp.post("/verse/<vid>/carry")
+def verse_carry(vid: str):
+    """Add a verse to Also carry, or take it off (from Today or the verse page)."""
+    v = db.session.get(Verse, vid) or abort(404)
+    if not v.is_active:
+        abort(400)
+    if request.form.get("action") == "add":
+        if svc.pick_carry(v):
+            flash(f"Carrying {v.display_ref} until you take it off.")
+        else:
+            flash(f"You're already carrying {svc.CARRY_MAX}. Take one off first.", "error")
+    else:
+        svc.drop_carry(v, today())
+        flash(f"{v.display_ref} is off your Also carry list.")
+    db.session.commit()
+    if request.form.get("back") == "today":
+        return redirect(url_for("main.index"))
+    return redirect(url_for("main.verse", vid=v.id))
 
 
 @bp.post("/verse/<vid>/up-next")

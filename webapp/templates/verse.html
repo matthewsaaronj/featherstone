@@ -44,6 +44,18 @@
     {% if memorizing %}<p class="help">Memorizing: this is your verse of the day. <a href="{{ url_for('main.memorize') }}">Practice full screen</a></p>
     {% else %}<button class="btn secondary small" type="submit">Make this my verse of the day</button>{% endif %}
   </form>
+  {% if carry is not none %}
+  <form method="post" action="{{ url_for('main.verse_carry', vid=v.id) }}" class="memorize-pin">
+    {% if carry %}
+    <p class="help">{{ 'You’re carrying this verse.' if carry == 'picked' else 'On your Also carry list.' }}</p>
+    <input type="hidden" name="action" value="remove">
+    <button class="btn secondary small" type="submit">Stop carrying</button>
+    {% else %}
+    <input type="hidden" name="action" value="add">
+    <button class="btn secondary small" type="submit">Carry this verse</button>
+    {% endif %}
+  </form>
+  {% endif %}
   {% endif %}
   {% if struggling and move_back %}
   <section class="card struggle">

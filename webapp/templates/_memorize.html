@@ -12,22 +12,30 @@
       <span class="chev">{{ icon('chev', 16) }}</span>
     </a>
     {% for c in extra or [] %}
-    <a class="row" href="{{ url_for('main.memorize_verse', vid=c.verse.id) }}">
-      <span class="row-main">
-        <span class="row-sub">Also carry</span>
-        <span class="row-title">{{ c.verse.display_ref }}</span>
-        {% if c.reason == 'missed' %}<span class="row-sub"><span class="warn">Missed its {{ STAGE_TITLES[c.verse.stage]|lower }} review · counts if you get it by {{ c.until|nice_date(true) }}</span></span>
-        {% else %}<span class="row-sub"><span class="warn">Shaky or missed {{ c.shaky }} of the last 4</span></span>{% endif %}
-      </span>
-      <span class="chev">{{ icon('chev', 16) }}</span>
-    </a>
+    <div class="swipe" data-swipe-row data-carry-row>
+      <form method="post" action="{{ url_for('main.verse_carry', vid=c.verse.id) }}">
+        <input type="hidden" name="action" value="remove">
+        <input type="hidden" name="back" value="today">
+        <button class="swipe-del" type="submit" tabindex="-1">Remove</button>
+      </form>
+      <a class="row" href="{{ url_for('main.memorize_verse', vid=c.verse.id) }}">
+        <span class="row-main">
+          <span class="row-sub">Also carry</span>
+          <span class="row-title">{{ c.verse.display_ref }}</span>
+          {% if c.reason == 'picked' %}<span class="row-sub">You picked this one</span>
+          {% elif c.reason == 'missed' %}<span class="row-sub"><span class="warn">Missed its {{ STAGE_TITLES[c.verse.stage]|lower }} review · counts if you get it by {{ c.until|nice_date(true) }}</span></span>
+          {% else %}<span class="row-sub"><span class="warn">Shaky or missed {{ c.shaky }} of the last 4</span></span>{% endif %}
+        </span>
+        <span class="chev">{{ icon('chev', 16) }}</span>
+      </a>
+    </div>
     {% endfor %}
   </div>
   {% if extra %}
   <form method="post" action="{{ url_for('main.practice') }}" class="random-practice">
     <input type="hidden" name="carry" value="1">
     <button class="btn secondary" type="submit">Practice these {{ extra|length + 1 }}</button>
-    <p class="row-sub">Just practice. Your daily review is separate.</p>
+    <p class="row-sub">Just practice. Your daily review is separate. Swipe left to take a verse off; one you didn’t pick stays off for a week. Add your own from a verse’s page.</p>
   </form>
   {% endif %}
 </section>

@@ -1279,3 +1279,45 @@ def test_widget_setup_page_has_this_apps_address(app):
     page = app.test_client().get("/widget", base_url="https://mac.example.ts.net:8444").get_data(as_text=True)
     assert "https://mac.example.ts.net:8444" in page and "your-tailnet" not in page
     assert 'href="/widget"' in app.test_client().get("/settings").get_data(as_text=True)
+
+
+def test_pick_and_drop_also_carry(app):
+    _no_autoadd()
+    mem = _active("Alma 32:21")
+    weak = _active("Ether 12:27")
+    for i in range(2):
+        svc.record_review(weak, "shaky", "both", DAY + timedelta(days=i))
+    picks = [_active(r) for r in ("Moroni 10:4", "Mosiah 2:17", "Alma 37:6", "Alma 41:10")]
+    svc.pin_memorize(mem, DAY)
+    db.session.commit()
+    on = DAY + timedelta(days=2)
+    app.config["TODAY_OVERRIDE"] = on.isoformat()
+    assert [c.verse for c in svc.also_carry(mem, on)] == [weak]
+
+    # Picked verses come first, in order, and the app fills the rest.
+    c = app.test_client()
+    c.post(f"/verse/{picks[0].id}/carry", data={"action": "add"})
+    carry = svc.also_carry(mem, on)
+    assert [x.verse for x in carry] == [picks[0], weak] and carry[0].reason == "picked"
+    assert "You picked this one" in c.get("/").get_data(as_text=True)
+
+    # At most three picks.
+    assert svc.pick_carry(picks[1]) and svc.pick_carry(picks[2])
+    assert not svc.pick_carry(picks[3])
+    assert [x.verse for x in svc.also_carry(mem, on)] == picks[:3]
+
+    # Taking off a pick frees its place; the app's verse fills it.
+    c.post(f"/verse/{picks[1].id}/carry", data={"action": "remove", "back": "today"})
+    assert [x.verse for x in svc.also_carry(mem, on)] == [picks[0], picks[2], weak]
+
+    # Taking off one the app chose keeps it off for a week.
+    c.post(f"/verse/{weak.id}/carry", data={"action": "remove"})
+    assert weak not in [x.verse for x in svc.also_carry(mem, on)]
+    assert weak not in [x.verse for x in svc.also_carry(mem, on + timedelta(days=6))]
+    assert weak in [x.verse for x in svc.also_carry(mem, on + timedelta(days=7))]
+
+    # The verse page shows the right button.
+    assert "Stop carrying" in c.get(f"/verse/{picks[0].id}").get_data(as_text=True)
+    assert "Carry this verse" in c.get(f"/verse/{picks[1].id}").get_data(as_text=True)
+    page = c.get(f"/verse/{mem.id}").get_data(as_text=True)
+    assert "Carry this verse" not in page and "Stop carrying" not in page

@@ -576,3 +576,6 @@ textarea.input.describe { min-height: 92px; font-family: inherit; line-height: 1
   border-radius: 22px; background: var(--surface); box-shadow: 0 1px 2px rgba(20,30,50,.08), 0 8px 24px rgba(20,30,50,.12);
   font-family: Georgia, serif; font-size: 15px; line-height: 1.22; }
 .widget-preview p { margin: 8px 0 0; white-space: pre-line; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 5; overflow: hidden; }
+/* Also carry: swipe left to take a verse off */
+.row + .swipe { border-top: 1px solid var(--line-soft); }
+.swipe > form { margin: 0; }
